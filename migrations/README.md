@@ -1269,15 +1269,28 @@ Main track:
   Note: `844f2a80` (*Understanding SIDS and Safe Sleep Practices*) is the **negative-control
   lesson** with the planted error. It was in the 25 and is unpublished; it was only RE-DERIVED —
   nothing regenerated it.
-  ⚠ **D3's `scope:all` MLP rebuild is still OUTSTANDING on Moosii** (2026-11-26). This seat cannot
-  enqueue it: `INTERNAL_API_KEY` reaches only a LOCAL dev server, there is no local key for the
-  Moosii service's `/jobs`, `POST /mlp/rebuild-all` needs an admin JWT, and a local server cannot
-  stand in because `.env` carries `DOMAIN=financial` against Moosii's `SUPABASE_URL` — the boot
-  check (invariant 4) correctly refuses that combination. Same situation as 128's Moosii rebuild,
-  which Mark fired from the CMS MLP management screen. **Until it runs, 33 `user_mlp` rows across
-  18 users still point at the 4 unpublished lessons.** `mlp_item_pool` is a VIEW that EXPOSES
-  `is_published` rather than filtering on it (the selection code filters), so the pool already
-  reports those 4 as unpublished and one rebuild is enough to clear the plans.
+  **D3's `scope:all` MLP rebuild: DONE** — Mark fired it from the CMS on **2026-11-30** (this seat
+  cannot: `INTERNAL_API_KEY` reaches only a local dev server, there is no local key for the Moosii
+  service's `/jobs`, `POST /mlp/rebuild-all` needs an admin JWT, and a local server cannot stand in
+  because `.env` carries `DOMAIN=financial` against Moosii's `SUPABASE_URL`, which the boot check
+  correctly refuses — invariant 4). Job **`14466312-fbd1-4a5c-8f3c-078e9b1d1902`**, scope `all`,
+  **succeeded in 1.94 s — 11 users processed, 11 succeeded, 0 failed** (four earlier runs the same
+  afternoon, all succeeded identically).
+  ⚠ **IT CLEARED 26 OF THE 33 STALE ROWS, NOT ALL 33** — and the 7 that remain are not a rebuild
+  failure, they are a coverage gap worth knowing about. `rebuildAllUsers` enumerates
+  `user_mlp_data` (`src/jobs/handlers/rebuildMlp.ts:703`), and that view is
+  `FROM "user" u LEFT JOIN child_info` — so its row set is **exactly `public."user"`**, 11 rows.
+  But `user_mlp` holds plans for **18** users. The other **7 are app parents with no
+  `public."user"` row** (each has 1–2 children with complete birth data; plans last written
+  2026-06-14 to 2026-07-04) — precisely the gap CLAUDE.md names under Data model, *"`public."user"`
+  only partially covers the auth-uid space"*. A `scope:all` rebuild **cannot reach them**, so their
+  plans are frozen: 7 rows still naming the 4 lessons 130 unpublished, and 27 rows naming
+  unpublished lessons in total. `user_mlp_not_completed` does NOT filter `is_published`, so if one
+  of those accounts can still sign in, its plan would offer a lesson the app can no longer open.
+  Backlogged (P2) rather than fixed here: whether to widen the rebuild's user set or delete the
+  orphan plans is a decision, and deleting per-user rows is not something an apply may do in
+  passing. `mlp_item_pool` itself is a VIEW that EXPOSES `is_published` rather than filtering on it
+  (the selection code filters), so it already reports those 4 as unpublished.
 - **131 — `seg_status` may only ever hold the DERIVED value** — **APPLIED financial (2026-11-26) · APPLIED Moosii (2026-11-26).**
   BOTH PROJECTS, schema only, no rows, **REVIEW REQUIRED** (it refuses a write that is legal today).
   Extracts **`seg_status_derived(uuid)`** so the writer and the guard share ONE definition, rebases

@@ -122,6 +122,22 @@ editable only by SQL); a size cap at ingestion (`POST/PATCH /source-documents`, 
 `app_settings.grounding_max_chars`); a voice-lint rule for citation leaks ("according to the
 document…"); chaining the doc_grounded review (after review dedup).
 
+### `rebuild_mlp scope:all` silently skips users with no `public."user"` row
+**Why:** `rebuildAllUsers` enumerates `user_mlp_data` (`src/jobs/handlers/rebuildMlp.ts:703`), whose
+definition is `FROM "user" u LEFT JOIN child_info` — so the row set IS `public."user"`. On Moosii
+that is 11 users, while `user_mlp` holds plans for **18**. The 7 others are app parents with no
+`public."user"` row (1–2 children each, complete birth data), and CLAUDE.md already records that
+`public."user"` only partially covers the auth-uid space. Their plans are frozen at 2026-06/07 and
+no `scope:all` rebuild will ever touch them. Found on 2026-11-30, when the post-130 rebuild cleared
+26 of 33 stale rows and left 7 — still naming the 4 lessons migration 130 unpublished (27 rows name
+an unpublished lesson in total). `user_mlp_not_completed` does not filter `is_published`, so such a
+plan can offer a lesson the app can no longer open (`useLesson` throws with no `complete` segment).
+**What:** a decision first — either widen the rebuild's user set to every uid that HOLDS a plan
+(union `user_mlp.user_id`), or delete the orphan plans outright and keep the rebuild's definition of
+eligible. Then one migration or one job change, plus a note in `api-contract.md` §3 about what
+`scope:all` actually covers. Not urgent while invariant 3 holds (no real users), but it is a silent
+gap in a job whose name promises "all".
+
 ### 128's harness `run.sh` can no longer apply 128
 **Why:** `docs/drafts/128-catalog-modes/run.sh` restores a schema-only dump of live Moosii and then
 applies `migrations/128_catalog_modes.sql`. Now that 128 IS live, the dump already carries
