@@ -194,10 +194,15 @@ GRANT EXECUTE ON FUNCTION public.create_questionnaire_atom(jsonb) TO service_rol
 -- ============================================================================ VERIFICATION
 DO $$
 DECLARE
-  v_n     int;
-  v_before int;
-  v_after  int;
+  v_n      int;
+  v_track  uuid;
+  v_other  uuid;
+  v_label  text;
+  v_target uuid;
+  v_before bigint[];
+  v_after  bigint[];
   v_err    text;
+  v_ran    int := 0;
 BEGIN
   IF to_regprocedure('public.create_questionnaire_atom(jsonb)') IS NULL THEN
     RAISE EXCEPTION '132 VERIFY: the function is missing';
@@ -215,42 +220,91 @@ BEGIN
     RAISE EXCEPTION '132 VERIFY: not SECURITY DEFINER + pinned search_path + service_role-only (094)';
   END IF;
 
-  -- ATOMICITY, PROVEN ON LIVE DATA, ROLLED BACK. A payload whose rule points at a track in a
-  -- DIFFERENT group must be refused by 128's guard AND leave no questionnaire behind. Run
-  -- inside a sub-transaction so the proof itself is undone.
-  SELECT count(*) INTO v_before FROM public.questionnaire;
-  BEGIN
-    PERFORM public.create_questionnaire_atom(jsonb_build_object(
-      'questionnaire', jsonb_build_object(
-        'questionnaire_name', '132 VERIFY probe (rolled back)',
-        'description', 'probe', 'track_id', (SELECT id FROM public.tracks ORDER BY id LIMIT 1),
-        'priority', 1, 'kind', 'diagnostic', 'is_published', false, 'age', 12,
-        'onboarding_text', 'probe', 'with_quiz', false),
-      'questions', jsonb_build_array(jsonb_build_object(
-        'question_text', 'probe?',
-        'answers', jsonb_build_array(
-          jsonb_build_object('answer_text', 'a', 'score', 0),
-          jsonb_build_object('answer_text', 'b', 'score', 1)))),
-      'response', jsonb_build_object(
-        'track_id', (SELECT t2.id FROM public.tracks t2
-                      WHERE t2.test_group IS DISTINCT FROM (SELECT t1.test_group FROM public.tracks t1 ORDER BY t1.id LIMIT 1)
-                      ORDER BY t2.id LIMIT 1),
-        'add', true, 'score_min_range', 1, 'score_max_range', 1)
-    ));
-    v_err := 'ACCEPTED';
-  EXCEPTION WHEN OTHERS THEN
-    v_err := SQLERRM;
-  END;
-
-  SELECT count(*) INTO v_after FROM public.questionnaire;
-  IF v_after <> v_before THEN
-    RAISE EXCEPTION '132 VERIFY: a refused atom left % questionnaire row(s) behind — NOT atomic',
-      v_after - v_before;
+  -- ATOMICITY, PROVEN ON LIVE DATA, ROLLED BACK. Each probe writes a real questionnaire with a
+  -- question and two answers and is then REFUSED on the LAST insert, the routing rule. If the
+  -- function were not atomic the root, the question and the answers would survive that refusal —
+  -- which is exactly what the four PostgREST calls did on 2026-11-30. Every probe runs inside a
+  -- sub-transaction, so the proof itself is undone, and the whole file is one transaction anyway.
+  --
+  -- PROBE 1 is universal: a rule pointing at a track_id that does not exist dies on
+  -- questionnaire_response_track_id_fkey (23503).
+  -- PROBE 2 is 128's same-group guard itself, and needs a SECOND catalog group to exist. It is
+  -- SKIPPED where there is only one rather than failing the apply: financial has 7 tracks, all
+  -- `live` (checked read-only, 2026-12-01). An earlier draft of this file ran ONLY probe 2 and
+  -- would have ABORTED on financial — with one group the "other group" track_id comes back NULL,
+  -- a NULL track_id is a perfectly legal rule, so the atom would have been accepted and the
+  -- count check would have called it non-atomic. That draft also omitted `onboarding_image`,
+  -- which is NOT NULL and whose default a named column passing NULL does not get, so the probe
+  -- would have died on the FIRST insert and proven nothing.
+  SELECT id INTO v_track FROM public.tracks ORDER BY id LIMIT 1;
+  IF v_track IS NULL THEN
+    RAISE EXCEPTION '132 VERIFY: no tracks on this project, so atomicity cannot be proven here';
   END IF;
-  RAISE NOTICE '132 VERIFY: a cross-group atom was refused (%) and left 0 rows behind',
-    left(v_err, 90);
+  SELECT t2.id INTO v_other FROM public.tracks t2
+   WHERE t2.test_group IS DISTINCT FROM (SELECT t1.test_group FROM public.tracks t1 WHERE t1.id = v_track)
+   ORDER BY t2.id LIMIT 1;
 
-  RAISE NOTICE '132 VERIFY ok: create_questionnaire_atom is atomic, SECURITY DEFINER, service_role only';
+  FOR v_label, v_target IN
+    SELECT 'nonexistent track_id (FK 23503)'::text, '00000000-0000-0000-0000-000000000000'::uuid
+    UNION ALL
+    SELECT 'cross-group link (128 guard)'::text, v_other WHERE v_other IS NOT NULL
+  LOOP
+    SELECT ARRAY[(SELECT count(*) FROM public.questionnaire),
+                 (SELECT count(*) FROM public.questionnaire_questions),
+                 (SELECT count(*) FROM public.questionnaire_answers)] INTO v_before;
+
+    BEGIN
+      PERFORM public.create_questionnaire_atom(jsonb_build_object(
+        'questionnaire', jsonb_build_object(
+          'questionnaire_name', '132 VERIFY probe (rolled back)',
+          'description',        'probe',
+          'track_id',           v_track,
+          'priority',           1,
+          'kind',               'diagnostic',
+          'is_published',       false,
+          'age',                12,
+          'onboarding_text',    'probe',
+          'onboarding_image',   'probe',
+          'with_quiz',          false),
+        'questions', jsonb_build_array(jsonb_build_object(
+          'question_text', 'probe?',
+          'answers', jsonb_build_array(
+            jsonb_build_object('answer_text', 'a', 'score', 0),
+            jsonb_build_object('answer_text', 'b', 'score', 1)))),
+        'response', jsonb_build_object(
+          'track_id', v_target, 'add', true, 'score_min_range', 1, 'score_max_range', 1)
+      ));
+      v_err := 'ACCEPTED';
+    EXCEPTION WHEN OTHERS THEN
+      v_err := SQLERRM;
+    END;
+
+    IF v_err = 'ACCEPTED' THEN
+      RAISE EXCEPTION '132 VERIFY: the % probe was ACCEPTED — it must be REFUSED for this proof to mean anything',
+        v_label;
+    END IF;
+
+    SELECT ARRAY[(SELECT count(*) FROM public.questionnaire),
+                 (SELECT count(*) FROM public.questionnaire_questions),
+                 (SELECT count(*) FROM public.questionnaire_answers)] INTO v_after;
+    IF v_after IS DISTINCT FROM v_before THEN
+      RAISE EXCEPTION '132 VERIFY: the % probe was refused but LEFT ROWS BEHIND (questionnaire/questions/answers % -> %) — NOT atomic',
+        v_label, v_before, v_after;
+    END IF;
+
+    v_ran := v_ran + 1;
+    RAISE NOTICE '132 VERIFY: % -> refused (%), 0 rows left behind', v_label, left(v_err, 70);
+  END LOOP;
+
+  IF v_other IS NULL THEN
+    RAISE NOTICE '132 VERIFY: one catalog group only on this project, so the cross-group probe was skipped';
+  END IF;
+  IF v_ran = 0 THEN
+    RAISE EXCEPTION '132 VERIFY: no atomicity probe ran';
+  END IF;
+
+  RAISE NOTICE '132 VERIFY ok: create_questionnaire_atom is atomic (% probe(s)), SECURITY DEFINER, service_role only',
+    v_ran;
 END $$;
 
 COMMIT;
