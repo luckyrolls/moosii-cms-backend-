@@ -3,7 +3,14 @@ import { supabase } from "../supabase";
 import { createAndStartJob, enqueueRebuildAllIfIdle } from "../jobs/runner";
 import { describeRebuild } from "../jobs/rebuildTrigger";
 import { apiError } from "../lib/errors";
-import { summarizeLessonCreate, type LessonCreateRow } from "../lib/lessonCreateResult";
+import {
+  createLessonStubs,
+  resolveTopicId,
+  topicIndex,
+  topicMissMessage,
+  type LessonStubRow,
+  type TopicRef,
+} from "../lib/lessonStubs";
 import { logApproval } from "../lib/approvalLog";
 import { purgeImagesForSubSegments } from "../storage/purgeImages";
 import { planLessonDelete } from "../lib/contentTeardown";
@@ -305,15 +312,16 @@ router.post("/coverage-accept", async (req: Request, res: Response): Promise<voi
     apiError(res, 400, "missing_field", "proposals (non-empty array) is required"); return;
   }
 
-  // Topic allow-set for name -> id resolution (identical to generate_lessons Step 8).
+  // Topic allow-set for name -> id resolution. SHARED with generate_lessons and
+  // /tracks/import since 2026-12-01 (src/lib/lessonStubs.ts) — this route used to carry its
+  // own copy of the normaliser and its own phrasing of the same refusal.
   const { data: topics, error: topicsErr } = await supabase.from("topics").select("id, name");
   if (topicsErr || !topics) { apiError(res, 500, "db_error", topicsErr?.message ?? "failed to load topics"); return; }
-  const normalize = (s: string) => (s ?? "").trim().toLowerCase();
-  const topicIdByName = new Map(topics.map((t) => [normalize(t.name ?? ""), t.id]));
+  const index = topicIndex(topics as TopicRef[]);
 
   const unresolved: string[] = [];
   const rows = proposals.map((p) => {
-    const topic_id = topicIdByName.get(normalize(p.topic));
+    const topic_id = resolveTopicId(p.topic, index);
     if (!topic_id) unresolved.push(`"${p.lesson_name}" → topic "${p.topic}"`);
     return {
       lesson_name: p.lesson_name,
@@ -334,26 +342,29 @@ router.post("/coverage-accept", async (req: Request, res: Response): Promise<voi
     };
   });
   if (unresolved.length > 0) {
-    apiError(res, 422, "unresolved_topic",
-      `Proposal(s) with a topic outside the allowed set: ${unresolved.join("; ")}. ` +
-      `Allowed: ${topics.map((t) => t.name).join(", ")}. Nothing inserted.`);
+    apiError(res, 422, "unresolved_topic", topicMissMessage(unresolved, topics as TopicRef[]));
     return;
   }
 
   // Same atomic tail as ideation — lessons (with the model's flags) + one segment each.
-  const { data: created, error: rpcErr } = await db.rpc("create_lessons_with_segments", { p_lessons: rows });
-  if (rpcErr || !created) { apiError(res, 500, "insert_failed", rpcErr?.message ?? "insert failed"); return; }
+  // createLessonStubs is that tail, shared (src/lib/lessonStubs.ts).
+  let summary;
+  try {
+    summary = await createLessonStubs(db, rows as LessonStubRow[]);
+  } catch (e) {
+    apiError(res, 500, "insert_failed", e instanceof Error ? e.message : String(e));
+    return;
+  }
   // Migration 062: the RPC is idempotent per (track_id, lesson_name). A proposal whose name
   // is already live in this track comes back as the EXISTING row (created=false) instead of
   // being inserted twice, so `lessons_created` now means what its name says and
   // `lessons_existing` reports the rest. `lessons` still carries every row, so accepting the
   // same proposal twice is safe and the CMS always gets an id back.
-  const summary = summarizeLessonCreate(created as LessonCreateRow[]);
   res.json({
     ok: true,
     track_id,
-    lessons_created: summary.createdCount,
-    lessons_existing: summary.reusedCount,
+    lessons_created: summary.created,
+    lessons_existing: summary.existing,
     lessons: summary.rows,
   });
 });

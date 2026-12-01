@@ -11,6 +11,7 @@ import contentImagesRouter from "./routes/images";
 import segmentsRouter from "./routes/segments";
 import subSegmentsRouter from "./routes/subSegments";
 import lessonsRouter from "./routes/lessons";
+import tracksRouter from "./routes/tracks";
 import voiceLintRulesRouter from "./routes/voiceLintRules";
 import tonesRouter from "./routes/tones";
 import sizeProfilesRouter from "./routes/sizeProfiles";
@@ -61,6 +62,8 @@ app.use("/sub-segments", jwtAuthMiddleware, subSegmentsRouter);
 app.use("/segments", jwtAuthMiddleware, segmentsRouter);
 app.use("/content-images", jwtAuthMiddleware, contentImagesRouter);
 app.use("/lessons", jwtAuthMiddleware, lessonsRouter);
+// POST /tracks/import — the spreadsheet import (admin JWT, same gate as /lessons).
+app.use("/tracks", jwtAuthMiddleware, tracksRouter);
 app.use("/voice-lint-rules", jwtAuthMiddleware, voiceLintRulesRouter);
 app.use("/tones", jwtAuthMiddleware, tonesRouter);
 app.use("/size-profiles", jwtAuthMiddleware, sizeProfilesRouter);
