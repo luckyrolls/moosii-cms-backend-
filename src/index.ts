@@ -31,7 +31,7 @@ import demoRouter from "./routes/demo";
 import { activitiesRouter, activityFollowupsRouter } from "./routes/activities";
 import { planRouter } from "./routes/plan";
 import { checkFactsConfig } from "./facts/config";
-import { reapStaleJobs } from "./jobs/runner";
+import { startOrphanSweep, markInterruptedOnShutdown, INSTANCE_ID } from "./jobs/runner";
 import { validateImagePrompts } from "./prompts/assemble";
 import { getVersionInfo } from "./lib/version";
 
@@ -131,10 +131,33 @@ async function start() {
   // being absent (migration 064 not applied yet).
   await assertDomainMatchesDatabase();
 
-  app.listen(port, () => {
-    console.log(`Server running on port ${port}`);
-    reapStaleJobs().catch((err) => console.error("reapStaleJobs failed:", err));
+  const server = app.listen(port, () => {
+    console.log(`Server running on port ${port} (instance ${INSTANCE_ID})`);
+    // The PERIODIC orphan sweep, replacing the startup-only 10-minute reaper. It decides from
+    // the heartbeat (migration 135), not from age: a 21-minute job refreshing its beat is
+    // healthy, and — crucially — the jobs still running on the OLD instance during a
+    // zero-downtime deploy are heartbeating too, so this never kills them. See jobs/orphans.ts.
+    startOrphanSweep();
   });
+
+  // Render sends SIGTERM ~60s after cutover and SIGKILLs 30s later by default, which is time
+  // for one small write and nothing more. Say so immediately rather than leaving this
+  // instance's jobs to sit `running` until the next sweep notices.
+  let shuttingDown = false;
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.on(signal, () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log(`[shutdown] ${signal} received; marking this instance's in-flight jobs interrupted`);
+      void markInterruptedOnShutdown(signal)
+        .catch((err) => console.error("[shutdown] markInterruptedOnShutdown failed:", err))
+        .finally(() => {
+          server.close(() => process.exit(0));
+          // Do not wait on open connections for ever; SIGKILL is coming anyway.
+          setTimeout(() => process.exit(0), 5_000).unref?.();
+        });
+    });
+  }
 }
 
 start().catch((err) => {

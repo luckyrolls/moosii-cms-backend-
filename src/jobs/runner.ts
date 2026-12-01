@@ -1,5 +1,13 @@
+import { randomUUID } from "crypto";
 import { supabase } from "../supabase";
 import { getHandler } from "./registry";
+import {
+  selectOrphans,
+  orphanError,
+  HEARTBEAT_INTERVAL_MS,
+  SWEEP_INTERVAL_MS,
+  type SweepCandidate,
+} from "./orphans";
 import {
   enqueueRebuildIfIdle,
   type EnqueueResult,
@@ -7,6 +15,25 @@ import {
   type RebuildScope,
   type RebuildTriggerDeps,
 } from "./rebuildTrigger";
+
+// ---------------------------------------------------------------------------
+// THIS PROCESS. A fresh uuid per boot, stamped on every job this process starts.
+//
+// It exists because Render deploys OVERLAP: "your original instance continues to receive all
+// incoming traffic while the new instance is spinning up", and SIGTERM reaches the old instance
+// only "After 60 seconds" (render.com/docs/deploys). So two processes can be running jobs at
+// the same time, and a shutdown handler must be able to fail exactly ITS OWN work and leave the
+// other instance's alone. Without this id, a graceful shutdown would be indistinguishable from
+// killing a healthy deploy's jobs.
+// ---------------------------------------------------------------------------
+export const INSTANCE_ID = randomUUID();
+
+// TEMPORARY BRIDGE — drop this with `npm run gen:types` once migration 135 is applied on
+// MOOSII (the generator reads Moosii). `database.types.ts` predates jobs.heartbeat_at and
+// jobs.instance_id, so a typed select on them is a compile error. Scoped to the two reads/writes
+// that touch the new columns, not the whole module, so everything else keeps its types.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const db135 = supabase as any;
 
 // Insert a queued job row and return its id — does NOT start execution.
 // Used by batch endpoints that want to collect all IDs before running.
@@ -103,10 +130,22 @@ export function startJob(jobId: string): void {
   );
 }
 
+// The jobs this process currently has in flight. The SIGTERM handler fails exactly these, and
+// nothing else — see INSTANCE_ID.
+const inFlight = new Set<string>();
+
 export async function runJob(jobId: string): Promise<void> {
-  await supabase
+  const startedAt = new Date().toISOString();
+  await db135
     .from("jobs")
-    .update({ status: "running", started_at: new Date().toISOString() })
+    .update({
+      status: "running",
+      started_at: startedAt,
+      // The first beat is set WITH the status, not after it: a job that is `running` with no
+      // heartbeat is exactly the incoherent state the sweep refuses to judge.
+      heartbeat_at: startedAt,
+      instance_id: INSTANCE_ID,
+    } as never)
     .eq("id", jobId);
 
   const { data: job, error: fetchError } = await supabase
@@ -120,43 +159,173 @@ export async function runJob(jobId: string): Promise<void> {
     return;
   }
 
+  // Refresh the beat while the handler runs. `unref()` so a pending timer can never hold the
+  // process open, and cleared in `finally` so it cannot outlive the job.
+  inFlight.add(jobId);
+  const heartbeat = setInterval(() => {
+    void db135
+      .from("jobs")
+      .update({ heartbeat_at: new Date().toISOString() })
+      .eq("id", jobId)
+      .then(({ error }: { error: { message: string } | null }) => {
+        if (error) console.warn(`[heartbeat] job ${jobId}: ${error.message}`);
+      });
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeat.unref?.();
+
   try {
     const handler = getHandler(job.type);
     const result = await handler(job as never);
-    await supabase
-      .from("jobs")
-      .update({ status: "succeeded", result: result as never, finished_at: new Date().toISOString() })
-      .eq("id", jobId);
+    await finishJob(jobId, { status: "succeeded", result: result as never });
   } catch (err) {
     const error =
       err instanceof Error
         ? { message: err.message, stack: err.stack }
         : { message: String(err) };
-    await supabase
-      .from("jobs")
-      .update({ status: "failed", error: error as never, finished_at: new Date().toISOString() })
-      .eq("id", jobId);
+    await finishJob(jobId, { status: "failed", error: error as never });
+  } finally {
+    clearInterval(heartbeat);
+    inFlight.delete(jobId);
   }
 }
 
-export async function reapStaleJobs(): Promise<void> {
-  const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+// Write the job's REAL final status — unconditionally.
+//
+// A job the sweep already called `orphaned` can still finish: the sweep decides from a stale
+// heartbeat, and a process that was merely wedged (a long GC pause, a stalled socket) may come
+// back and complete the work. When that happens the truth is what the handler returned, so it
+// REPLACES the sweep's verdict rather than being discarded. The write is therefore not
+// conditional on the current status — making it conditional would mean throwing away a
+// finished job's real result to preserve a guess.
+//
+// It is still worth knowing about, so the prior status is read first and a replacement is
+// logged loudly: it means the sweep's threshold fired on something that was alive, which is
+// the signal that ORPHAN_AFTER_MS is too tight.
+async function finishJob(
+  jobId: string,
+  outcome: { status: "succeeded" | "failed"; result?: never; error?: never }
+): Promise<void> {
+  const { data: prior } = await supabase
+    .from("jobs")
+    .select("status, error")
+    .eq("id", jobId)
+    .maybeSingle();
+
+  const priorError = prior?.error as { code?: string } | null;
+  if (prior && prior.status !== "running" && priorError?.code === "orphaned") {
+    console.warn(
+      `[runJob] job ${jobId} was swept as orphaned but then finished for real (${outcome.status}). ` +
+      `Replacing the orphan verdict with the true outcome. If this recurs, ORPHAN_AFTER_MS is too tight.`
+    );
+  }
+
+  await supabase
+    .from("jobs")
+    .update({ ...outcome, finished_at: new Date().toISOString() } as never)
+    .eq("id", jobId);
+}
+
+// ---------------------------------------------------------------------------
+// THE ORPHAN SWEEP — replaces the startup-only 10-minute reaper.
+//
+// Every running job is fetched (there are never many) and the PURE predicate in orphans.ts
+// decides. Fetch-then-decide rather than one clever UPDATE … WHERE: the rule has two branches
+// (a stale heartbeat, and a pre-135 row with no heartbeat at all) and it is the one decision
+// that can wrongly kill live work, so it belongs somewhere it can be unit-tested rather than
+// in a query predicate.
+//
+// Each orphan is updated INDIVIDUALLY and only while still `running` — if it finished in the
+// moment between the read and the write, the eq() guard means the sweep misses rather than
+// overwrites a real result. That is the right direction to be wrong in.
+// ---------------------------------------------------------------------------
+export async function sweepOrphanedJobs(now: Date = new Date()): Promise<number> {
+  const { data, error } = await db135
+    .from("jobs")
+    .select("id, status, heartbeat_at, started_at, instance_id")
+    .eq("status", "running");
+
+  if (error) {
+    console.error("[sweep] could not load running jobs:", error.message);
+    return 0;
+  }
+
+  const orphans = selectOrphans((data ?? []) as SweepCandidate[], now);
+  if (orphans.length === 0) return 0;
+
+  let swept = 0;
+  for (const { job, verdict } of orphans) {
+    const { error: upErr, data: updated } = await supabase
+      .from("jobs")
+      .update({
+        status: "failed",
+        error: orphanError(verdict, job) as never,
+        finished_at: new Date().toISOString(),
+      })
+      .eq("id", job.id)
+      .eq("status", "running")   // it may have finished since the read; then leave it alone
+      .select("id");
+    if (upErr) {
+      console.error(`[sweep] could not mark job ${job.id} orphaned: ${upErr.message}`);
+      continue;
+    }
+    if ((updated ?? []).length > 0) {
+      swept += 1;
+      console.warn(
+        `[sweep] job ${job.id} marked orphaned (${verdict.reason}, stale ${Math.round(verdict.stale_for_ms / 1000)}s, instance ${job.instance_id ?? "unknown"})`
+      );
+    }
+  }
+  return swept;
+}
+
+/** Start the periodic sweep. Returns a stop function (used by the tests and the shutdown path).
+ *  `unref()` so the timer can never be the reason the process stays alive. */
+export function startOrphanSweep(intervalMs: number = SWEEP_INTERVAL_MS): () => void {
+  const timer = setInterval(() => {
+    void sweepOrphanedJobs().catch((err) => console.error("[sweep] failed:", err));
+  }, intervalMs);
+  timer.unref?.();
+  // One pass immediately, so a restart cleans up the previous process's dead jobs without
+  // waiting a full interval — and safely, because the predicate is about liveness: a job the
+  // OTHER (still-serving) instance is actively heartbeating is not stale and is not touched.
+  void sweepOrphanedJobs().catch((err) => console.error("[sweep] failed:", err));
+  return () => clearInterval(timer);
+}
+
+// ---------------------------------------------------------------------------
+// SHUTDOWN. SIGTERM means this process is going away — Render sends it ~60s after cutover and
+// SIGKILLs 30s later by default (render.com/docs/deploys), so there is time for one small write
+// but nowhere near enough for a 20-minute job to finish.
+//
+// So the honest thing is to say so immediately: mark THIS INSTANCE's in-flight jobs failed with
+// `interrupted`, which turns a job that would otherwise sit `running` until the sweep notices
+// into an explicit failure the CMS can show and a human can retry. Scoped to `inFlight` — the
+// other instance's jobs are not ours to touch, which is the whole reason INSTANCE_ID exists.
+// ---------------------------------------------------------------------------
+export async function markInterruptedOnShutdown(signal: string): Promise<number> {
+  const ids = [...inFlight];
+  if (ids.length === 0) return 0;
+
   const { data, error } = await supabase
     .from("jobs")
     .update({
       status: "failed",
-      error: { message: "Job orphaned (stale or service restart)" },
+      error: {
+        code: "interrupted",
+        message: `The service shut down (${signal}) while this job was running. Nothing was rolled back — re-run it; every batch resumes rather than redoing finished work.`,
+        instance_id: INSTANCE_ID,
+      } as never,
       finished_at: new Date().toISOString(),
     })
+    .in("id", ids)
     .eq("status", "running")
-    .lt("started_at", cutoff)
     .select("id");
 
   if (error) {
-    console.error("reapStaleJobs failed:", error);
-    return;
+    console.error(`[shutdown] could not mark ${ids.length} in-flight job(s) interrupted: ${error.message}`);
+    return 0;
   }
-  if (data && data.length > 0) {
-    console.log(`Reaped ${data.length} stale job(s):`, data.map((j) => j.id));
-  }
+  const n = (data ?? []).length;
+  if (n > 0) console.warn(`[shutdown] marked ${n} in-flight job(s) interrupted on ${signal}:`, (data ?? []).map((j) => j.id));
+  return n;
 }

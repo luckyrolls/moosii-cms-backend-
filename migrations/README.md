@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 134 · Moosii 134** (main);
+(Current APPLIED high-water, per project from 069: **financial 135 · Moosii 134** (main);
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1483,6 +1483,44 @@ Main track:
   beside `lessons_track_name_active_uq`; lessons/segments still **156 / 170**; zero rows named
   `134 VERIFY%`; zero live (track_id, internal_name) groups with more than one row.
   **UNDO:** `DROP INDEX IF EXISTS public.lessons_track_internal_name_active_uq;` (no rows written)
+
+- **135 — `jobs.heartbeat_at` + `jobs.instance_id`** —
+  **APPLIED financial (2026-12-01) · PENDING Moosii.**
+  BOTH PROJECTS, schema only, no rows, **ADDITIVE** (two nullable columns with no default, no
+  backfill, plus one partial index).
+  **WHY.** The only cleanup was `reapStaleJobs`: fail `running` jobs older than 10 minutes, ONCE
+  at startup. Measured against real runs that is wrong twice over — a single
+  `generate_sub_segment_image` has run **1245 s (20.8 min)**, so a periodic 10-minute rule would
+  kill LIVE work; and a job killed by a redeploy at minute 4 is younger than the cutoff, so the
+  startup sweep skips it and nothing ever sweeps again — it stays `running` for ever.
+  ⚠ **AND A BLANKET "EVERYTHING RUNNING AT BOOT IS DEAD" SWEEP WOULD BE WORSE.** Render deploys
+  OVERLAP: *"your original instance continues to receive all incoming traffic while the new
+  instance is spinning up"*, and SIGTERM reaches the old instance only *"After 60 seconds"*
+  (render.com/docs/deploys, checked 2026-12-01). So at the moment a new instance boots, the old
+  one is still running jobs. This corrects the recommendation in
+  `docs/FINDINGS-track-pipeline.md` §6, which proposed exactly that sweep before the overlap was
+  checked.
+  **WHAT THE COLUMNS BUY.** `heartbeat_at`, refreshed every 30 s by the owning process, replaces
+  an age guess with a LIVENESS signal — a 21-minute job beating is healthy, a 4-minute job whose
+  process died is not — so the sweep can be frequent (60 s) with a short threshold (3 min, six
+  missed beats) and never race a long job. `instance_id` records which process owns a job, so the
+  SIGTERM handler fails exactly ITS OWN work and leaves the overlapping instance's alone.
+  `idx_jobs_running_heartbeat` is partial on `status = 'running'`, the sweep's only read pattern.
+  The decision itself is pure and unit-tested (`src/jobs/orphans.ts`, 17 tests).
+  Financial 2026-12-01: apply OK — `135 PRE-CHECK ok on domain financial — both column names
+  free` → `ALTER TABLE` → `CREATE INDEX` → `135 VERIFY ok: … nullable and defaultless, the
+  partial index is valid, 0 rows backfilled, and a two-column-free insert still works`. The VERIFY
+  proves the additive claim rather than asserting it: it INSERTS a job naming neither new column,
+  inside a sub-transaction that always rolls back. Post-apply read-only: both columns
+  `is_nullable = YES` with no default, index `indisvalid = t` and partial on running, and of 247
+  existing jobs **0** carry a heartbeat or an instance (nothing backfilled); 0 still `running`.
+  ⚠ **CODE DEPENDENCY: the code WRITES these columns**, so it must not be deployed before this is
+  applied on Moosii. There is also a temporary `(supabase as any)` bridge in `src/jobs/runner.ts`
+  (`db135`) because `database.types.ts` predates the columns — drop it with `npm run gen:types`
+  once Moosii has them (the generator reads Moosii).
+  **UNDO:** `DROP INDEX IF EXISTS public.idx_jobs_running_heartbeat;` then
+  `ALTER TABLE public.jobs DROP COLUMN IF EXISTS heartbeat_at, DROP COLUMN IF EXISTS instance_id;`
+  and revert the runner to the startup-only reaper. No rows written.
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
