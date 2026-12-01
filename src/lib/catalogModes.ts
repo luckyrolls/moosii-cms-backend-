@@ -116,6 +116,10 @@ export function shouldRebuildAfterSwitch(result: SwitchResult): boolean {
 }
 
 // A retag only matters to plans if it changed the group — and therefore possibly the archival.
+export function shouldRebuildAfterRetag(result: RetagResult): boolean {
+  return result.found === true && result.changed === true;
+}
+
 // ---------------------------------------------------------------------------
 // THE SAME-GROUP RULE (TM4, migration 128), checked in TypeScript so a caller can be refused
 // BEFORE it spends an LLM call.
@@ -133,6 +137,10 @@ export type TrackGroupRef = {
   id: string;
   track_name?: string | null;
   test_group?: string | null;
+  /** Archival, for callers that gate on it as well as the group (the check-in precondition).
+   *  Both optional: the scored branch loads only the group and must keep compiling. */
+  archived_at?: string | null;
+  mode_archived?: boolean | null;
 };
 
 /**
@@ -151,6 +159,31 @@ export function crossGroupLink(
   return { host_group: h ?? "(unknown)", target_group: t ?? "(unknown)" };
 }
 
-export function shouldRebuildAfterRetag(result: RetagResult): boolean {
-  return result.found === true && result.changed === true;
+/**
+ * PURE. The same rule for a check-in, which has MANY targets instead of one: every supplied
+ * track, and every track a supplied tag expands to, must sit in the host's group. Returns the
+ * offenders (empty = clean), each named so the refusal can say which one is wrong — with N
+ * targets, "one of them is cross-group" is not an actionable message.
+ *
+ * A tag that maps to NO track cannot violate anything (the DB guard expands tags through
+ * track_tag_map, so an unmapped tag contributes no link) — callers pass its expansion, which
+ * is then simply empty.
+ */
+export function crossGroupTargets(
+  host: TrackGroupRef,
+  targets: readonly (TrackGroupRef & { via_tag?: string | null })[]
+): Array<{ target_id: string; target_name: string; target_group: string; via_tag: string | null }> {
+  const h = host.test_group ?? null;
+  const bad: Array<{ target_id: string; target_name: string; target_group: string; via_tag: string | null }> = [];
+  for (const t of targets) {
+    const g = t.test_group ?? null;
+    if (h !== null && g !== null && h === g) continue;
+    bad.push({
+      target_id: t.id,
+      target_name: t.track_name ?? t.id,
+      target_group: g ?? "(unknown)",
+      via_tag: t.via_tag ?? null,
+    });
+  }
+  return bad;
 }

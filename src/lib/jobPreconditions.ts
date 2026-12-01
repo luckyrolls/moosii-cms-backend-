@@ -1,6 +1,6 @@
 import { supabase } from "../supabase";
 import { regenApprovedImageBlock } from "./approvalSafety";
-import { crossGroupLink, type TrackGroupRef } from "./catalogModes";
+import { crossGroupLink, crossGroupTargets, type TrackGroupRef } from "./catalogModes";
 
 // ---------------------------------------------------------------------------
 // Slice A1 — type-aware preconditions for POST /jobs.
@@ -39,14 +39,45 @@ export async function approvedImageCardIds(segId: string): Promise<string[]> {
   return [...new Set((imgs ?? []).map((i) => i.sub_segment_id).filter((x): x is string => !!x))];
 }
 
-/** The two tracks a questionnaire links, with their catalog group (128). */
+/** The tracks a questionnaire links, with their catalog group (128) and archival state. The
+ *  scored branch reads only the group; the check-in branch also gates on archived/legacy. */
 export async function trackGroupRefs(ids: string[]): Promise<Map<string, TrackGroupRef>> {
   const wanted = [...new Set(ids.filter(Boolean))];
   if (wanted.length === 0) return new Map();
   const { data, error } = await supabase
-    .from("tracks").select("id, track_name, test_group").in("id", wanted);
+    .from("tracks").select("id, track_name, test_group, archived_at, mode_archived").in("id", wanted);
   if (error) throw new Error(`Failed to load tracks ${wanted.join(", ")}: ${error.message}`);
   return new Map((data ?? []).map((r) => [r.id, r as TrackGroupRef]));
+}
+
+/** Every track a supplied TAG expands to, carrying the tag it came from. 128's guard checks a
+ *  tag link by expanding it through track_tag_map, so the precondition must expand it the same
+ *  way or it would miss exactly the violations the database will raise on. A tag that maps to
+ *  no track contributes nothing — and cannot violate anything. */
+export async function tagTrackRefs(
+  tagIds: string[]
+): Promise<Array<TrackGroupRef & { via_tag: string }>> {
+  const wanted = [...new Set(tagIds.filter(Boolean))];
+  if (wanted.length === 0) return [];
+  const { data, error } = await supabase
+    .from("track_tag_map")
+    .select("tag_id, track_id, tracks(id, track_name, test_group, archived_at, mode_archived)")
+    .in("tag_id", wanted);
+  if (error) throw new Error(`Failed to expand tags ${wanted.join(", ")}: ${error.message}`);
+  const out: Array<TrackGroupRef & { via_tag: string }> = [];
+  for (const row of (data ?? []) as Array<{ tag_id: string; tracks: TrackGroupRef | null }>) {
+    if (row.tracks) out.push({ ...row.tracks, via_tag: row.tag_id });
+  }
+  return out;
+}
+
+/** Which of these ids are real rows in `table` — for naming the ones that are NOT. */
+export async function existingIds(table: "tags" | "milestones", ids: string[]): Promise<Set<string>> {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (wanted.length === 0) return new Set();
+  const { data, error } = await supabase.from(table).select("id").in("id", wanted);
+  if (error) throw new Error(`Failed to load ${table} ${wanted.join(", ")}: ${error.message}`);
+  return new Set((data ?? []).map((r) => r.id as string));
 }
 
 /** Injected so the refusal is unit-testable without a database (the route test's stub origin
@@ -54,8 +85,28 @@ export async function trackGroupRefs(ids: string[]): Promise<Map<string, TrackGr
 export type PreconditionDeps = {
   approvedImageCardIds: (segId: string) => Promise<string[]>;
   trackGroupRefs: (ids: string[]) => Promise<Map<string, TrackGroupRef>>;
+  tagTrackRefs: (tagIds: string[]) => Promise<Array<TrackGroupRef & { via_tag: string }>>;
+  existingIds: (table: "tags" | "milestones", ids: string[]) => Promise<Set<string>>;
 };
-const realDeps: PreconditionDeps = { approvedImageCardIds, trackGroupRefs };
+const realDeps: PreconditionDeps = { approvedImageCardIds, trackGroupRefs, tagTrackRefs, existingIds };
+
+/** `archived_at IS NOT NULL` with the REASON, because the two kinds need different advice:
+ *  `mode_archived` means a mode switch hid it and switching brings it back (128), while a bare
+ *  `archived_at` is a human shelving it. Null = fine. Matches the CMS's own picker rule
+ *  (`inTrackPicker`: only a track the current mode shows, never Legacy). */
+function unusableTrack(t: TrackGroupRef): string | null {
+  if (t.test_group === "legacy") return "in the Legacy group, which a new link may never point at";
+  if (t.archived_at) {
+    return t.mode_archived
+      ? "hidden by the current catalog mode — switch to its mode to build against it"
+      : "archived";
+  }
+  return null;
+}
+
+function describeTrack(t: TrackGroupRef): string {
+  return `"${t.track_name ?? t.id}"`;
+}
 
 export async function checkJobPrecondition(
   type: string,
@@ -108,6 +159,111 @@ export async function checkJobPrecondition(
   // The database already refuses a cross-group link, but only on the questionnaire_response
   // INSERT — the LAST of four writes, after the model has been called. Checking here turns a
   // paid failure with orphan rows into an HTTP refusal that costs nothing.
+  // --- check-in generation: allow-lists and the same-group rule, BEFORE the LLM call -----
+  // A check-in has no score bands and no questionnaire_response rule — its routing is the
+  // PER-ANSWER actions, drawn from the ids supplied here. Everything the model is allowed to
+  // point at is therefore resolved and gated now, so a refusal costs nothing and names the
+  // exact id at fault.
+  if (type === "generate_questionnaire" && input.type === "checkin") {
+    const host_track_id = input.host_track_id as string | undefined;
+    if (!host_track_id) return { ok: true };   // the handler validates required input
+
+    const targetIds = Array.isArray(input.target_track_ids) ? (input.target_track_ids as string[]) : [];
+    const tagIds = Array.isArray(input.tag_ids) ? (input.tag_ids as string[]) : [];
+    const milestoneId = (input.milestone_id as string | undefined) ?? null;
+
+    // 1. SOMETHING to do. With all three empty there is no legal action, so the model could
+    //    only produce an atom the validator must refuse — fail here instead of paying for it.
+    if (targetIds.length === 0 && tagIds.length === 0 && !milestoneId) {
+      return {
+        ok: false,
+        status: 400,
+        code: "empty_action_targets",
+        message:
+          "A check-in needs something to do: supply at least one of target_track_ids, tag_ids " +
+          "or milestone_id. With all three empty, no answer could carry an action and the " +
+          "questionnaire would change nothing.",
+      };
+    }
+
+    // 2. Every id must RESOLVE. A uuid that is not a row would otherwise surface as a raw FK
+    //    error from inside the atom function, after the model had been called.
+    const refs = await deps.trackGroupRefs([host_track_id, ...targetIds]);
+    const host = refs.get(host_track_id);
+    if (!host) return { ok: true };   // a missing host is the handler's error to name
+
+    const missingTracks = targetIds.filter((id) => !refs.has(id));
+    if (missingTracks.length > 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: "unknown_target",
+        message: `These target_track_ids are not tracks: ${missingTracks.join(", ")}.`,
+      };
+    }
+
+    const [realTags, realMilestones] = await Promise.all([
+      tagIds.length > 0 ? deps.existingIds("tags", tagIds) : Promise.resolve(new Set<string>()),
+      milestoneId ? deps.existingIds("milestones", [milestoneId]) : Promise.resolve(new Set<string>()),
+    ]);
+    const missingTags = tagIds.filter((id) => !realTags.has(id));
+    if (missingTags.length > 0) {
+      return {
+        ok: false,
+        status: 400,
+        code: "unknown_target",
+        message: `These tag_ids are not tags: ${missingTags.join(", ")}.`,
+      };
+    }
+    if (milestoneId && !realMilestones.has(milestoneId)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "unknown_target",
+        message:
+          `milestone_id ${milestoneId} is not a milestone. A check-in records a PERMANENT fact, ` +
+          `so the milestone must already exist in the catalog.`,
+      };
+    }
+
+    // 3. Archived and Legacy are out — for the host and every target. Same rule the CMS's own
+    //    picker applies to a new link, and the reason differs per kind, so say which.
+    const tagTracks = await deps.tagTrackRefs(tagIds);
+    for (const t of [host, ...targetIds.map((id) => refs.get(id)!), ...tagTracks]) {
+      const why = unusableTrack(t);
+      if (why) {
+        const via = "via_tag" in t && t.via_tag ? ` (reached through tag ${t.via_tag})` : "";
+        const role = t.id === host_track_id ? "Host track" : "Target track";
+        return {
+          ok: false,
+          status: 400,
+          code: "unusable_track",
+          message: `${role} ${describeTrack(t)}${via} is ${why}.`,
+        };
+      }
+    }
+
+    // 4. THE SAME-GROUP RULE, across every target at once — including the tracks a tag expands
+    //    to, which is how the database checks a tag link (128's assert_no_cross_group_links).
+    const bad = crossGroupTargets(host, [...targetIds.map((id) => refs.get(id)!), ...tagTracks]);
+    if (bad.length > 0) {
+      const named = bad
+        .map((b) => `"${b.target_name}" (${b.target_group}${b.via_tag ? `, via tag ${b.via_tag}` : ""})`)
+        .join(", ");
+      return {
+        ok: false,
+        status: 409,
+        code: "cross_group_link",
+        message:
+          `Refused: a questionnaire may only point at tracks in its own catalog group. Host track ` +
+          `${describeTrack(host)} is ${host.test_group ?? "(unknown)"}, but ${bad.length} target(s) ` +
+          `are not: ${named}. Retag them, or host the check-in on a track in their group.`,
+      };
+    }
+
+    return { ok: true };
+  }
+
   if (type === "generate_questionnaire") {
     const host_track_id = input.host_track_id as string | undefined;
     const target_track_id = input.target_track_id as string | undefined;

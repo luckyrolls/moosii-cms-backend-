@@ -19,6 +19,8 @@ const C2 = "bbbbbbbb-1111-4111-8111-111111111111";
 const deps = (ids: string[]): PreconditionDeps => ({
   approvedImageCardIds: async () => ids,
   trackGroupRefs: async () => new Map(),
+  tagTrackRefs: async () => [],
+  existingIds: async () => new Set(),
 });
 
 // --- the questionnaire same-group refusal (2026-11-30) -----------------------------------
@@ -36,6 +38,8 @@ const groupDeps = (
     if (target) m.set(TARGET, { id: TARGET, track_name: target.track_name ?? "Adoption", test_group: target.test_group });
     return m;
   },
+  tagTrackRefs: async () => [],
+  existingIds: async () => new Set(),
 });
 
 const qInput = { host_track_id: HOST, target_track_id: TARGET, age_months: 12 };
@@ -243,7 +247,12 @@ test("generate_questionnaire: missing input ids are the handler's to validate", 
   const r = await checkJobPrecondition(
     "generate_questionnaire",
     { age_months: 12 },
-    { approvedImageCardIds: async () => [], trackGroupRefs: async () => { read = true; return new Map(); } }
+    {
+      approvedImageCardIds: async () => [],
+      trackGroupRefs: async () => { read = true; return new Map(); },
+      tagTrackRefs: async () => { read = true; return []; },
+      existingIds: async () => { read = true; return new Set(); },
+    }
   );
   assert.deepEqual(r, { ok: true });
   assert.equal(read, false, "no query should be made without both ids");
@@ -258,4 +267,251 @@ test("crossGroupLink: an unknown group never counts as a match", async () => {
   assert.deepEqual(crossGroupLink({ id: "a", test_group: "mem" }, { id: "b", test_group: null }),
     { host_group: "mem", target_group: "(unknown)" });
   assert.equal(crossGroupLink({ id: "a", test_group: "mem" }, { id: "b", test_group: "mem" }), null);
+});
+
+// ---------------------------------------------------------------- check-in generation
+// A check-in's routing IS its per-answer actions, so every id the model may act on is
+// resolved and gated BEFORE the LLM call. These cover each refusal and, importantly, the
+// cases that must NOT be refused.
+
+const TGT2 = "eeeeeeee-1111-4111-8111-111111111111";
+const TAG1 = "ffffffff-1111-4111-8111-111111111111";
+const MS1 = "a1a1a1a1-1111-4111-8111-111111111111";
+
+type FakeTrack = {
+  id: string;
+  track_name?: string;
+  test_group: string | null;
+  archived_at?: string | null;
+  mode_archived?: boolean | null;
+};
+
+/** Deps for the check-in branch: the tracks that exist, the tracks each tag expands to, and
+ *  which tag/milestone ids are real. */
+const ckDeps = (opts: {
+  tracks: FakeTrack[];
+  tagTracks?: Array<FakeTrack & { via_tag: string }>;
+  realTags?: string[];
+  realMilestones?: string[];
+  onTagExpand?: () => void;
+}): PreconditionDeps => ({
+  approvedImageCardIds: async () => [],
+  trackGroupRefs: async (ids) => {
+    const m = new Map();
+    for (const t of opts.tracks) if (ids.includes(t.id)) m.set(t.id, t);
+    return m;
+  },
+  tagTrackRefs: async (tagIds) => {
+    opts.onTagExpand?.();
+    return (opts.tagTracks ?? []).filter((t) => tagIds.includes(t.via_tag));
+  },
+  existingIds: async (table, ids) => {
+    const real = table === "tags" ? (opts.realTags ?? []) : (opts.realMilestones ?? []);
+    return new Set(ids.filter((id) => real.includes(id)));
+  },
+});
+
+const LIVE_HOST: FakeTrack = { id: HOST, track_name: "New Parents", test_group: "live" };
+const ckInput = (over: Record<string, unknown> = {}) => ({
+  type: "checkin",
+  host_track_id: HOST,
+  age_months: 6,
+  ...over,
+});
+
+test("check-in with all three allow-lists empty is a 400 and reads no database", async () => {
+  let read = false;
+  const r = await checkJobPrecondition("generate_questionnaire", ckInput(), {
+    approvedImageCardIds: async () => [],
+    trackGroupRefs: async () => { read = true; return new Map(); },
+    tagTrackRefs: async () => { read = true; return []; },
+    existingIds: async () => { read = true; return new Set(); },
+  });
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.status, 400);
+  assert.equal(r.code, "empty_action_targets");
+  assert.match(r.message, /at least one of target_track_ids, tag_ids or milestone_id/);
+  assert.equal(read, false, "nothing to act on is decidable from the input alone");
+});
+
+test("a check-in with one target track in the host's group passes", async () => {
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET] }),
+    ckDeps({ tracks: [LIVE_HOST, { id: TARGET, track_name: "Adoption", test_group: "live" }] })
+  );
+  assert.deepEqual(r, { ok: true });
+});
+
+test("a milestone-only check-in passes — no tracks or tags needed", async () => {
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ milestone_id: MS1 }),
+    ckDeps({ tracks: [LIVE_HOST], realMilestones: [MS1] })
+  );
+  assert.deepEqual(r, { ok: true });
+});
+
+test("a target track that is not a track is a 400 naming the id", async () => {
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET, TGT2] }),
+    ckDeps({ tracks: [LIVE_HOST, { id: TARGET, test_group: "live" }] })
+  );
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.status, 400);
+  assert.equal(r.code, "unknown_target");
+  assert.match(r.message, new RegExp(TGT2));
+});
+
+test("a tag or milestone that does not exist is a 400 naming it", async () => {
+  const rt = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ tag_ids: [TAG1] }),
+    ckDeps({ tracks: [LIVE_HOST], realTags: [] })
+  );
+  assert.equal(rt.ok, false);
+  if (!rt.ok) {
+    assert.equal(rt.code, "unknown_target");
+    assert.match(rt.message, new RegExp(`tag_ids are not tags: ${TAG1}`));
+  }
+
+  const rm = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ milestone_id: MS1 }),
+    ckDeps({ tracks: [LIVE_HOST], realMilestones: [] })
+  );
+  assert.equal(rm.ok, false);
+  if (!rm.ok) {
+    assert.equal(rm.code, "unknown_target");
+    assert.match(rm.message, /records a PERMANENT fact/);
+  }
+});
+
+test("an archived target is refused, and a MODE-hidden one says how to get it back", async () => {
+  const archived = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET] }),
+    ckDeps({
+      tracks: [LIVE_HOST, { id: TARGET, track_name: "Shelved", test_group: "live", archived_at: "2026-01-01T00:00:00Z", mode_archived: false }],
+    })
+  );
+  assert.equal(archived.ok, false);
+  if (!archived.ok) {
+    assert.equal(archived.status, 400);
+    assert.equal(archived.code, "unusable_track");
+    assert.match(archived.message, /Target track "Shelved" is archived/);
+  }
+
+  const hidden = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET] }),
+    ckDeps({
+      tracks: [LIVE_HOST, { id: TARGET, track_name: "Baby Is Crawling", test_group: "live", archived_at: "2026-01-01T00:00:00Z", mode_archived: true }],
+    })
+  );
+  assert.equal(hidden.ok, false);
+  if (!hidden.ok) assert.match(hidden.message, /hidden by the current catalog mode — switch to its mode/);
+});
+
+test("a Legacy target is refused even when the host is Legacy too", async () => {
+  // Unlike the scored path, where legacy->legacy is a legal same-group link: a NEW check-in
+  // may never point into Legacy, which is the CMS picker's rule for any new link.
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET] }),
+    ckDeps({
+      tracks: [
+        { id: HOST, track_name: "Old Host", test_group: "legacy" },
+        { id: TARGET, track_name: "Old Target", test_group: "legacy" },
+      ],
+    })
+  );
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.code, "unusable_track");
+  assert.match(r.message, /Legacy group/);
+});
+
+test("a cross-group target is a 409 naming every offender and its group", async () => {
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET, TGT2] }),
+    ckDeps({
+      tracks: [
+        LIVE_HOST,
+        { id: TARGET, track_name: "Adoption", test_group: "live" },
+        { id: TGT2, track_name: "Baby Is Crawling", test_group: "mem" },
+      ],
+    })
+  );
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.status, 409);
+  assert.equal(r.code, "cross_group_link");
+  assert.match(r.message, /Host track "New Parents" is live/);
+  assert.match(r.message, /"Baby Is Crawling" \(mem\)/);
+  assert.doesNotMatch(r.message, /Adoption/, "a target in the right group must not be blamed");
+});
+
+test("a cross-group track reached THROUGH A TAG is refused, and the tag is named", async () => {
+  // 128's guard expands a tag through track_tag_map, so the precondition must too — otherwise
+  // it would pass exactly the link the database then refuses.
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ tag_ids: [TAG1] }),
+    ckDeps({
+      tracks: [LIVE_HOST],
+      realTags: [TAG1],
+      tagTracks: [{ id: TGT2, track_name: "Mem Thing", test_group: "mem", via_tag: TAG1 }],
+    })
+  );
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.status, 409);
+  assert.match(r.message, new RegExp(`via tag ${TAG1}`));
+});
+
+test("a tag that maps to NO track cannot violate anything", async () => {
+  let expanded = false;
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ tag_ids: [TAG1] }),
+    ckDeps({ tracks: [LIVE_HOST], realTags: [TAG1], tagTracks: [], onTagExpand: () => { expanded = true; } })
+  );
+  assert.deepEqual(r, { ok: true });
+  assert.equal(expanded, true, "the expansion must still be attempted");
+});
+
+test("a missing host track is left to the handler, which names it", async () => {
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    ckInput({ target_track_ids: [TARGET] }),
+    ckDeps({ tracks: [{ id: TARGET, test_group: "live" }] })
+  );
+  assert.deepEqual(r, { ok: true });
+});
+
+test("type: 'scored' and a missing type both take the scored branch", async () => {
+  // The scored branch reads target_track_id (singular) and ignores the check-in keys, so a
+  // scored input with no target_track_id falls straight through — proving the dispatch.
+  for (const input of [{ ...qInput, type: "scored" }, qInput]) {
+    const r = await checkJobPrecondition(
+      "generate_questionnaire",
+      input,
+      groupDeps({ test_group: "mem" }, { test_group: "mem" })
+    );
+    assert.deepEqual(r, { ok: true });
+  }
+  // and the same input WITH type:'checkin' is refused for having no allow-lists at all,
+  // which only the check-in branch does.
+  const ck = await checkJobPrecondition(
+    "generate_questionnaire",
+    { ...qInput, type: "checkin" },
+    groupDeps({ test_group: "mem" }, { test_group: "mem" })
+  );
+  assert.equal(ck.ok, false);
+  if (!ck.ok) assert.equal(ck.code, "empty_action_targets");
 });
