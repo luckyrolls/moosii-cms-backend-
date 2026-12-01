@@ -149,6 +149,18 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   const plan = planImport(payload.lessons, existing);
 
   // 5. DRY RUN — the same validation, the same plan, nothing written.
+  //
+  // For a CREATE it also predicts whether the new track will arrive HIDDEN. The BEFORE INSERT
+  // trigger tracks_mode_insert_default (128) archives a track whose group is not the current
+  // catalog mode, so a 'mem' track created while the mode is 'live' is born invisible. A
+  // preview that did not say so would promise a visible track and deliver a hidden one, which
+  // is the one thing a preview exists to prevent.
+  let currentMode: string | null = null;
+  if (dryRun && !trackId) {
+    const { data: mode } = await db.rpc("current_catalog_mode");
+    currentMode = typeof mode === "string" ? mode : null;
+  }
+
   if (dryRun) {
     res.json({
       dry_run: true,
@@ -157,7 +169,13 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
         id: trackId,
         name: track.track_name,
         test_group: "mem",
-        ...(trackId && { archived: track.archived_at !== null, mode_archived: track.mode_archived }),
+        ...(trackId
+          ? { archived: track.archived_at !== null, hidden_by_mode: track.mode_archived === true }
+          : {
+              current_catalog_mode: currentMode,
+              // null mode = could not be read; say "unknown", never "visible".
+              would_be_hidden_by_mode: currentMode === null ? null : currentMode !== "mem",
+            }),
       },
       topic: { name: payload.topic_name, topic_id },
       would_create: plan.create.length,
