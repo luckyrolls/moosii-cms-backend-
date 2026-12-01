@@ -23,9 +23,10 @@ Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
 (Current APPLIED high-water, per project from 069: **financial 134 · Moosii 134** (main);
-prompt track **financial 0010 · Moosii 0011** — ⚠ the prompt track DIVERGES: **0009 is
-Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; see their
-entries). Both projects are APPLIED to their own prompt-track high-water. Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
+prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
+0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
+the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
+APPLIED to their own prompt-track high-water. Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
 **082–083 are Moosii-only** (child-health seeds + classify prompt); **084–085, 087–091, 096–097, 100, 106, 114 and 116 are financial-only**
 (all APPLIED).
 Every migration 008..068 is applied and verified on MOOSII, with one caveat: 059 is applied
@@ -1545,6 +1546,36 @@ Prompt track:
   untouched at md5 `6cfad49ff13a98c939c47ab1dff0b275`, and **one active row per prompt_type across
   all 11 types** (`segment` at 9, which the partial unique index exempts).
   **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'lesson_titles';`
+- **0012** — key the lesson-titles reply by **id**, not by name — *** MOOSII ONLY ***,
+  **APPLIED Moosii (2026-12-01)**, **REVIEW REQUIRED** (it REWRITES a live prompt row's
+  `output_schema`, so it is NOT additive like 0009–0011).
+  **WHY.** A real `generate_lesson_titles` run failed all 3 attempts: the model returned the key
+  `"Reflexive Movements (primitive reflexes) (from 0 months)"`. The handler printed each lesson as
+  `- <internal_name> (from N months)` on ONE line and 0011's prompt said to "echo it back as
+  internal_name, unchanged" — nothing said where the name ended, so echoing the whole line was a
+  defensible reading. An earlier run on the same sheet had succeeded, so the fault was
+  intermittent. Fuzzy-matching the key back to a lesson was rejected: a title silently written
+  onto the WRONG lesson is far worse than a failed job.
+  **WHAT CHANGED.** `output_schema`: `lessons[].internal_name` → `lessons[].id`; `system_message`:
+  the echo-the-shorthand rule → the key-by-id rule. The handler now sends a JSON list of
+  `{ id, internal_name, age_months }` with ids `L1..Ln` in priority order, so the name and the age
+  are separate fields and there is no adjacency to copy.
+  **Hash-guarded on BOTH fields' exact md5** (CR-stripped; the row is LF as 0011 wrote it):
+  `system_message` `83b260d3bf9e90df27cc79825b5425c7`, `output_schema`
+  `51931591940e1dc3ebab8967d803d495`.
+  Moosii 2026-12-01: apply OK — `0012 PRE-CHECK ok on domain moosii (0011 body confirmed, both
+  fields)` → `UPDATE 1` → `0012 VERIFY ok: lesson_titles keys by id, internal_name removed from
+  the schema, voice rules intact`. Post-apply read-only: new md5s `system_message`
+  **`d299d3f592b60e9e74ffda2d3d311d62`** (2328 chars) and `output_schema`
+  **`770aa2e4cad16dd5d742bafdd09e664e`**; `id` present and `required = ["id","lesson_name",
+  "description"]`; **`internal_name` absent from the schema**; the key-by-id rule present and the
+  old echo rule gone; the no-scoring-yourself and 40–400-character rules both intact; one active
+  row per prompt_type across all 11 types.
+  ⚠ **CODE DEPENDENCY BOTH WAYS:** the handler sends and validates ids, so the code could not be
+  deployed before this applied (every reply would have been refused) — and this prompt is useless
+  without that code. Applied first, then pushed.
+  **UNDO:** restore 0011's two fields verbatim (they must hash back to the two md5s above) and
+  revert the handler + validator.
 ## Why this matters
 - A file existing here does **not** prove it was applied — confirm against the live
   schema, not the folder listing.
