@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { supabase } from "../../supabase";
 import { getLLMClient } from "../../llm";
 import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
+import { crossGroupLink } from "../../lib/catalogModes";
 import { loadPromptBanInstruction } from "../../lib/voiceLint";
 import type { Job } from "../registry";
 
@@ -236,7 +237,7 @@ export async function generateQuestionnaireHandler(job: Job): Promise<unknown> {
   //    its priority is COPIED onto the questionnaire (see QUESTIONNAIRE_DEFAULT_PRIORITY).
   const { data: target, error: tErr } = await db
     .from("tracks")
-    .select("id, track_name, description, priority")
+    .select("id, track_name, description, priority, test_group")
     .eq("id", target_track_id)
     .single();
   if (tErr || !target) {
@@ -252,11 +253,27 @@ export async function generateQuestionnaireHandler(job: Job): Promise<unknown> {
   // 2. Resolve the HOST track exists (placement only).
   const { data: host, error: hErr } = await db
     .from("tracks")
-    .select("id")
+    .select("id, track_name, test_group")
     .eq("id", host_track_id)
     .single();
   if (hErr || !host) {
     throw new Error(`Host track not found: ${host_track_id} (${hErr?.message ?? "no row"})`);
+  }
+
+  // 2b. THE SAME-GROUP RULE (TM4, migration 128) — checked HERE, before the model is called.
+  // The database enforces it on the questionnaire_response INSERT, which used to be the last
+  // of four writes: the run on 2026-11-30 paid for a gpt-4o call, wrote a questionnaire, a
+  // question and four answers, and only then was refused. POST /jobs refuses this before the
+  // job row exists (src/lib/jobPreconditions.ts); this is the second line of defence for a job
+  // row created any other way, and it costs one comparison.
+  const crossGroup = crossGroupLink(host, target);
+  if (crossGroup) {
+    throw new Error(
+      `Refused before generating: a questionnaire may only point at tracks in its own catalog ` +
+      `group. Host track "${host.track_name ?? host_track_id}" is ${crossGroup.host_group}, but ` +
+      `target track "${target.track_name ?? target_track_id}" is ${crossGroup.target_group}. ` +
+      `Retag one of them, or host the questionnaire on a track in the target's group.`
+    );
   }
 
   // 3. Generate the atom from the target track's name + description (the spec).
@@ -283,10 +300,16 @@ export async function generateQuestionnaireHandler(job: Job): Promise<unknown> {
     maxTokens:      promptRow.max_tokens ?? undefined,
   });
 
-  // 4. Write the questionnaire root as a draft.
-  const { data: q, error: qErr } = await db
-    .from("questionnaire")
-    .insert({
+  // 4–6. ONE TRANSACTION: the questionnaire root, every question with its answers, and the
+  // routing rule. PostgREST runs one transaction PER REQUEST, so the old four-insert sequence
+  // was four transactions and a failure at any point left the earlier rows behind — which is
+  // exactly what happened on 2026-11-30 (a questionnaire + 1 question + 4 answers with no rule).
+  // `create_questionnaire_atom` (migration 132) does the lot in one transaction, so the group
+  // guard — or any other refusal — rolls the whole atom back. Same reasoning as
+  // set_lesson_published (068): supabase-js has no cross-statement transaction, so one SQL
+  // function is the only way.
+  const atomPayload = {
+    questionnaire: {
       questionnaire_name: atom.questionnaire_name,
       description:        atom.intro_text,
       track_id:          host_track_id,   // HOST track — placement/visibility
@@ -299,13 +322,58 @@ export async function generateQuestionnaireHandler(job: Job): Promise<unknown> {
       onboarding_image:  DEFAULT_ONBOARDING_IMAGE,
       with_quiz:         false,
       milestone_id:      milestone_id ?? null,  // born mapped (slice 3) or unsuppressible
-    })
-    .select("id")
-    .single();
-  if (qErr || !q) throw new Error(`Failed to insert questionnaire: ${qErr?.message}`);
-  const questionnaireId = q.id as string;
+    },
+    questions: atom.questions.map((question) => ({
+      question_text: question.question_text,
+      type:          "Single Selection",
+      answer_status: "pending",   // publish-time approval flips this to 'approved'
+      answers: question.answers.map((a) => ({ answer_text: a.answer_text, score: a.score })),
+    })),
+    // The routing rule — total score in [threshold .. real_max] → ADD the TARGET track. Both
+    // bounds are grounded in the actual generated answer values; no sentinel ceiling. A single
+    // add band: scores below the threshold add no track (no rule), which is correct — we never
+    // fabricate a remove rule.
+    response: {
+      track_id:        target_track_id,   // TARGET track — what answering activates
+      tag_id:          null,
+      add:             true,
+      score_min_range: atom.add_threshold,
+      score_max_range: realMax,
+    },
+  };
 
-  // Provenance — real model now; logged after the row exists so related_entity_id
+  const logNotes = `provider=${provider}, attempts=${attempts}, real_max=${realMax}, add_threshold=${atom.add_threshold}, target_track_id=${target_track_id}, age_months=${age_months}`;
+  const { data: written, error: atomErr } = await db.rpc("create_questionnaire_atom", {
+    p_payload: atomPayload as never,
+  });
+  if (atomErr || !written) {
+    // The model was called and paid for, so the call is logged even though nothing was
+    // written — with a NULL entity, per the logging rules (there is no entity to point at).
+    await logAiCall({
+      correlationId,
+      operation:         "questionnaire_generate",
+      prompt:            formatLlmPrompt(instructions, userPrompt),
+      response:          raw,
+      model,
+      latencyMs:         Date.now() - llmStart,
+      relatedEntityType: null,
+      relatedEntityId:   null,
+      notes:             `${logNotes}, WRITE REFUSED: ${atomErr?.message ?? "no result"}`,
+    });
+    throw new Error(`Failed to write the questionnaire atom: ${atomErr?.message ?? "no result"}`);
+  }
+
+  const result = written as {
+    questionnaire_id: string;
+    response_rule_id: string;
+    questions_written: number;
+    answers_written: number;
+  };
+  const questionnaireId = result.questionnaire_id;
+  const questionsWritten = result.questions_written;
+  const answersWritten = result.answers_written;
+
+  // Provenance — real model now; logged after the rows exist so related_entity_id
   // can carry the questionnaire. Shared correlation_id across the atom.
   await logAiCall({
     correlationId,
@@ -316,55 +384,8 @@ export async function generateQuestionnaireHandler(job: Job): Promise<unknown> {
     latencyMs:         Date.now() - llmStart,
     relatedEntityType: "questionnaire",
     relatedEntityId:   questionnaireId,
-    notes:             `provider=${provider}, attempts=${attempts}, real_max=${realMax}, add_threshold=${atom.add_threshold}, target_track_id=${target_track_id}, age_months=${age_months}`,
+    notes:             logNotes,
   });
-
-  // 5. Questions + answers (each answer carries a score).
-  let questionsWritten = 0;
-  let answersWritten = 0;
-  for (const question of atom.questions) {
-    const { data: insertedQ, error: qInsErr } = await db
-      .from("questionnaire_questions")
-      .insert({
-        questionnaire_id: questionnaireId,
-        question_text:    question.question_text,
-        type:             "Single Selection",
-        answer_status:    "pending",   // publish-time approval flips this to 'approved'
-      })
-      .select("question_id")
-      .single();
-    if (qInsErr || !insertedQ) throw new Error(`Failed to insert questionnaire_question: ${qInsErr?.message}`);
-
-    const answerRows = question.answers.map((a) => ({
-      question_id: insertedQ.question_id,
-      answer_text: a.answer_text,
-      score:       a.score,
-      response:    null,
-    }));
-    const { error: aInsErr } = await db.from("questionnaire_answers").insert(answerRows);
-    if (aInsErr) throw new Error(`Failed to insert questionnaire_answers: ${aInsErr.message}`);
-
-    questionsWritten += 1;
-    answersWritten += answerRows.length;
-  }
-
-  // 6. The routing rule — total score in [threshold .. real_max] → ADD the TARGET
-  //    track. Both bounds are grounded in the actual generated answer values; no
-  //    sentinel ceiling. A single add band: scores below the threshold simply add
-  //    no track (no rule), which is correct — we never fabricate a remove rule.
-  const { data: rule, error: rErr } = await db
-    .from("questionnaire_response")
-    .insert({
-      questionnaire_id: questionnaireId,
-      track_id:         target_track_id,   // TARGET track — what answering activates
-      tag_id:           null,
-      add:              true,
-      score_min_range:  atom.add_threshold,
-      score_max_range:  realMax,
-    })
-    .select("id")
-    .single();
-  if (rErr || !rule) throw new Error(`Failed to insert questionnaire_response: ${rErr?.message}`);
 
   return {
     questionnaire_id:  questionnaireId,
@@ -376,7 +397,7 @@ export async function generateQuestionnaireHandler(job: Job): Promise<unknown> {
     milestone_id:      milestone_id ?? null,
     questions_written: questionsWritten,
     answers_written:   answersWritten,
-    response_rule_id:  rule.id,
+    response_rule_id:  result.response_rule_id,
     add_threshold:     atom.add_threshold,
     real_max:          realMax,
     score_range:       { min: atom.add_threshold, max: realMax },

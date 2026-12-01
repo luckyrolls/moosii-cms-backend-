@@ -1,5 +1,6 @@
 import { supabase } from "../supabase";
 import { regenApprovedImageBlock } from "./approvalSafety";
+import { crossGroupLink, type TrackGroupRef } from "./catalogModes";
 
 // ---------------------------------------------------------------------------
 // Slice A1 — type-aware preconditions for POST /jobs.
@@ -38,10 +39,23 @@ export async function approvedImageCardIds(segId: string): Promise<string[]> {
   return [...new Set((imgs ?? []).map((i) => i.sub_segment_id).filter((x): x is string => !!x))];
 }
 
+/** The two tracks a questionnaire links, with their catalog group (128). */
+export async function trackGroupRefs(ids: string[]): Promise<Map<string, TrackGroupRef>> {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (wanted.length === 0) return new Map();
+  const { data, error } = await supabase
+    .from("tracks").select("id, track_name, test_group").in("id", wanted);
+  if (error) throw new Error(`Failed to load tracks ${wanted.join(", ")}: ${error.message}`);
+  return new Map((data ?? []).map((r) => [r.id, r as TrackGroupRef]));
+}
+
 /** Injected so the refusal is unit-testable without a database (the route test's stub origin
  *  cannot answer a query, so a DB-reading branch would only ever produce a 500 there). */
-export type PreconditionDeps = { approvedImageCardIds: (segId: string) => Promise<string[]> };
-const realDeps: PreconditionDeps = { approvedImageCardIds };
+export type PreconditionDeps = {
+  approvedImageCardIds: (segId: string) => Promise<string[]>;
+  trackGroupRefs: (ids: string[]) => Promise<Map<string, TrackGroupRef>>;
+};
+const realDeps: PreconditionDeps = { approvedImageCardIds, trackGroupRefs };
 
 export async function checkJobPrecondition(
   type: string,
@@ -86,6 +100,36 @@ export async function checkJobPrecondition(
           `Refused: ${which} carry an approved image, and regenerating content deletes the ` +
           `cards and purges their images — the approved picture would be destroyed and cannot ` +
           `be recovered. Unapprove or reject those images first. Cards: ${block.card_ids.join(", ")}.`,
+      };
+    }
+  }
+
+  // --- questionnaire generation: the same-group rule, BEFORE the LLM call ------------
+  // The database already refuses a cross-group link, but only on the questionnaire_response
+  // INSERT — the LAST of four writes, after the model has been called. Checking here turns a
+  // paid failure with orphan rows into an HTTP refusal that costs nothing.
+  if (type === "generate_questionnaire") {
+    const host_track_id = input.host_track_id as string | undefined;
+    const target_track_id = input.target_track_id as string | undefined;
+    if (!host_track_id || !target_track_id) return { ok: true };   // the handler validates input
+
+    const refs = await deps.trackGroupRefs([host_track_id, target_track_id]);
+    const host = refs.get(host_track_id);
+    const target = refs.get(target_track_id);
+    // A missing track is the handler's error to report (it names which one); not ours.
+    if (!host || !target) return { ok: true };
+
+    const bad = crossGroupLink(host, target);
+    if (bad) {
+      return {
+        ok: false,
+        status: 409,
+        code: "cross_group_link",
+        message:
+          `Refused: a questionnaire may only point at tracks in its own catalog group. ` +
+          `Host track "${host.track_name ?? host_track_id}" is ${bad.host_group}, but target ` +
+          `track "${target.track_name ?? target_track_id}" is ${bad.target_group}. ` +
+          `Retag one of them, or host the questionnaire on a track in the target's group.`,
       };
     }
   }

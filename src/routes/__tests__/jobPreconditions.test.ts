@@ -16,7 +16,29 @@ const SEG = "11111111-1111-4111-8111-111111111111";
 const C1 = "aaaaaaaa-1111-4111-8111-111111111111";
 const C2 = "bbbbbbbb-1111-4111-8111-111111111111";
 
-const deps = (ids: string[]): PreconditionDeps => ({ approvedImageCardIds: async () => ids });
+const deps = (ids: string[]): PreconditionDeps => ({
+  approvedImageCardIds: async () => ids,
+  trackGroupRefs: async () => new Map(),
+});
+
+// --- the questionnaire same-group refusal (2026-11-30) -----------------------------------
+const HOST = "cccccccc-1111-4111-8111-111111111111";
+const TARGET = "dddddddd-1111-4111-8111-111111111111";
+
+const groupDeps = (
+  host: { test_group: string | null; track_name?: string } | null,
+  target: { test_group: string | null; track_name?: string } | null
+): PreconditionDeps => ({
+  approvedImageCardIds: async () => [],
+  trackGroupRefs: async () => {
+    const m = new Map();
+    if (host) m.set(HOST, { id: HOST, track_name: host.track_name ?? "New Parents", test_group: host.test_group });
+    if (target) m.set(TARGET, { id: TARGET, track_name: target.track_name ?? "Adoption", test_group: target.test_group });
+    return m;
+  },
+});
+
+const qInput = { host_track_id: HOST, target_track_id: TARGET, age_months: 12 };
 
 // ---------------------------------------------------------------- include_approved
 
@@ -165,4 +187,75 @@ test("POST /jobs still requires a type", async () => {
     body: JSON.stringify({ input: {} }),
   });
   assert.equal(res.status, 400);
+});
+
+// ---------------------------------------------------------------- the same-group rule
+
+test("generate_questionnaire: a cross-group link is 409 cross_group_link, naming both tracks", async () => {
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    qInput,
+    groupDeps({ test_group: "mem", track_name: "New Parents" }, { test_group: "live", track_name: "Adoption" })
+  );
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.status, 409);
+  assert.equal(r.code, "cross_group_link");
+  // the message must name BOTH tracks AND both groups — this is what the CMS shows
+  assert.match(r.message, /New Parents/);
+  assert.match(r.message, /mem/);
+  assert.match(r.message, /Adoption/);
+  assert.match(r.message, /live/);
+});
+
+test("generate_questionnaire: same group passes", async () => {
+  const r = await checkJobPrecondition("generate_questionnaire", qInput,
+    groupDeps({ test_group: "mem" }, { test_group: "mem" }));
+  assert.deepEqual(r, { ok: true });
+});
+
+test("generate_questionnaire: legacy to legacy passes; legacy to mem does not", async () => {
+  assert.deepEqual(
+    await checkJobPrecondition("generate_questionnaire", qInput,
+      groupDeps({ test_group: "legacy" }, { test_group: "legacy" })),
+    { ok: true }
+  );
+  const bad = await checkJobPrecondition("generate_questionnaire", qInput,
+    groupDeps({ test_group: "legacy" }, { test_group: "mem" }));
+  assert.equal(bad.ok, false);
+});
+
+test("generate_questionnaire: a missing track is left to the handler, not refused here", async () => {
+  // The handler names WHICH track is missing; a precondition that guessed would report the
+  // wrong problem.
+  assert.deepEqual(
+    await checkJobPrecondition("generate_questionnaire", qInput, groupDeps(null, { test_group: "mem" })),
+    { ok: true }
+  );
+  assert.deepEqual(
+    await checkJobPrecondition("generate_questionnaire", qInput, groupDeps({ test_group: "mem" }, null)),
+    { ok: true }
+  );
+});
+
+test("generate_questionnaire: missing input ids are the handler's to validate", async () => {
+  let read = false;
+  const r = await checkJobPrecondition(
+    "generate_questionnaire",
+    { age_months: 12 },
+    { approvedImageCardIds: async () => [], trackGroupRefs: async () => { read = true; return new Map(); } }
+  );
+  assert.deepEqual(r, { ok: true });
+  assert.equal(read, false, "no query should be made without both ids");
+});
+
+test("crossGroupLink: an unknown group never counts as a match", async () => {
+  const { crossGroupLink } = await import("../../lib/catalogModes");
+  // 128 made test_group NOT NULL, so a null here means the row was not loaded. Treating that
+  // as "same group" would hide the very error this check exists to surface.
+  assert.deepEqual(crossGroupLink({ id: "a", test_group: null }, { id: "b", test_group: null }),
+    { host_group: "(unknown)", target_group: "(unknown)" });
+  assert.deepEqual(crossGroupLink({ id: "a", test_group: "mem" }, { id: "b", test_group: null }),
+    { host_group: "mem", target_group: "(unknown)" });
+  assert.equal(crossGroupLink({ id: "a", test_group: "mem" }, { id: "b", test_group: "mem" }), null);
 });

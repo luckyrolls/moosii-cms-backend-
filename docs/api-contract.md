@@ -896,6 +896,32 @@ reviewer edits the cards), replacing existing questions.
 ---
 
 ### 2e. Generate questionnaire — DELIVERED
+
+**⚠ `409 cross_group_link` (2026-11-30, new).** `POST /jobs` REFUSES the job, before the job row
+exists, when the HOST and TARGET tracks are in different catalog groups (`tracks.test_group`,
+migration 128). HINT/code `cross_group_link`; the message names **both tracks and both groups**:
+
+```
+→ 409 { error: { code: "cross_group_link", message:
+    "Refused: a questionnaire may only point at tracks in its own catalog group. Host track
+     \"New Parents\" is mem, but target track \"Adoption\" is live. Retag one of them, or host
+     the questionnaire on a track in the target's group." } }
+```
+
+The database has always enforced this (TM4, `assert_no_cross_group_links()`), but on the
+`questionnaire_response` INSERT — which was the LAST of four writes, *after* the model had been
+called. A real run (Moosii, 2026-11-30, job `97a1bf97…`) therefore paid for a gpt-4o call, wrote a
+questionnaire with one question and four answers, and only then failed. The check now exists at
+three depths: `POST /jobs` (this 409), the handler before the LLM call (same message, as a job
+failure, for a job row created another way), and the database, which remains the authority.
+
+**⚠ The write is ATOMIC (migration 132).** The atom — the questionnaire, every question with its
+answers, and the routing rule — is written by `create_questionnaire_atom(jsonb)` in ONE
+transaction, so any refusal rolls back the whole thing and leaves nothing behind. It used to be
+four PostgREST calls, i.e. four transactions. If the write is refused, the LLM call is still
+logged to `ai_generation_log` — with a NULL `related_entity_id`, since there is no entity to point
+at — so a paid call is never invisible.
+
 ```
 POST /jobs
 Authorization: Bearer <jwt>

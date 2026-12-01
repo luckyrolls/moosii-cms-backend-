@@ -116,6 +116,41 @@ export function shouldRebuildAfterSwitch(result: SwitchResult): boolean {
 }
 
 // A retag only matters to plans if it changed the group — and therefore possibly the archival.
+// ---------------------------------------------------------------------------
+// THE SAME-GROUP RULE (TM4, migration 128), checked in TypeScript so a caller can be refused
+// BEFORE it spends an LLM call.
+//
+// A questionnaire may only point at tracks in its OWN group. The database enforces it with
+// statement-level AFTER triggers calling assert_no_cross_group_links() — correct, but it fires
+// on the questionnaire_response INSERT, which in generate_questionnaire is the LAST write of
+// four and happens AFTER the model has been called and paid for. Mark's run on 2026-11-30 died
+// exactly there: "questionnaire 'Adoption Readiness' (mem) -> track 'Adoption' (live)".
+//
+// This is the same rule, read ahead of time. The database remains the authority.
+// ---------------------------------------------------------------------------
+
+export type TrackGroupRef = {
+  id: string;
+  track_name?: string | null;
+  test_group?: string | null;
+};
+
+/**
+ * PURE. Returns null when the two tracks may be linked, or a description of the violation.
+ * A missing/unknown `test_group` is NOT treated as a match: 128 made the column NOT NULL, so
+ * a null here means the row was not loaded, and guessing would hide the very error this
+ * exists to surface early.
+ */
+export function crossGroupLink(
+  host: TrackGroupRef,
+  target: TrackGroupRef
+): { host_group: string; target_group: string } | null {
+  const h = host.test_group ?? null;
+  const t = target.test_group ?? null;
+  if (h !== null && t !== null && h === t) return null;
+  return { host_group: h ?? "(unknown)", target_group: t ?? "(unknown)" };
+}
+
 export function shouldRebuildAfterRetag(result: RetagResult): boolean {
   return result.found === true && result.changed === true;
 }
