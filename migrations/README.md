@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 133 · Moosii 133** (main);
+(Current APPLIED high-water, per project from 069: **financial 134 · Moosii 133** (main);
 prompt track **financial 0010 · Moosii 0009** — ⚠ the prompt track DIVERGES: **0009 is
 Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; see their
 entries). Both projects are APPLIED to their own prompt-track high-water. Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
@@ -1448,6 +1448,35 @@ Main track:
   **UNDO:** restore 132's body verbatim from `migrations/132_create_questionnaire_atom.sql` (it
   must hash back to `98693859…`) and revert the handler. No rows written.
 
+- **134 — a UNIQUE index on (track_id, internal_name) for LIVE lessons** —
+  **APPLIED financial (2026-12-01) · PENDING Moosii.**
+  BOTH PROJECTS, schema only, no rows. The spreadsheet import's STABLE KEY. `lesson_name` cannot
+  be it: the import writes the sheet's Short Title there only as a placeholder and the
+  `generate_lesson_titles` job REWRITES it, so 061's `lessons_track_name_active_uq` stops matching
+  the moment titles are generated and a second import of the same sheet would create a full set of
+  duplicates. `internal_name` comes from the sheet and nothing ever rewrites it.
+  ⚠ **TWO CORRECTIONS to the brief, both found by measuring first.** (1) The brief asked to ADD
+  `lessons.internal_name`; it has existed since **047** and is populated on 154/156 Moosii lessons
+  (11/13 financial), so this file adds only the index and the PRE-CHECK asserts the column rather
+  than creating it. (2) The brief specified `WHERE internal_name IS NOT NULL`. **That index cannot
+  be created on Moosii** — two groups already collide under it, both in `New Parents`: *"Safe Sleep
+  Setup for Newborns"* (3 rows) and *"Newborn Bathing Basics"* (2 rows), and in both the LIVE row
+  is unique while the duplicates are ARCHIVED. So the predicate also carries
+  `AND archived_at IS NULL`, which makes it creatable (**zero** conflicts on both projects), matches
+  061 so the two keys behave alike, and preserves invariant 9's exemption — an archived lesson does
+  not hold its handle hostage, so a sheet row is re-importable once its lesson is archived.
+  No `CONCURRENTLY` (it cannot run in a transaction; a partial run leaves an INVALID index).
+  PRE-CHECK counts conflicts and NAMES the first offender. VERIFY asserts unique + valid + the
+  exact predicate, then proves BOTH behaviours on live data inside a sub-transaction that always
+  rolls back: a duplicate live handle is **REFUSED**, an archived holder does **NOT** block reuse.
+  Financial 2026-12-01: apply OK — `134 PRE-CHECK ok on domain financial — internal_name present,
+  0 live conflicts` → `CREATE INDEX` → `134 VERIFY: duplicate live handle REFUSED, archived handle
+  REUSABLE, 0 rows left behind` → `134 VERIFY ok`. Post-apply read-only: the index exists,
+  `indisvalid = t`, predicate `((internal_name IS NOT NULL) AND (archived_at IS NULL))`, sitting
+  beside `lessons_track_name_active_uq`; lessons/segments still **13 / 13**; zero rows named
+  `134 VERIFY%`; zero live (track_id, internal_name) groups with more than one row.
+  **UNDO:** `DROP INDEX IF EXISTS public.lessons_track_internal_name_active_uq;` (no rows written)
+
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
   from a file-based prompt to a DB-composed one.
@@ -1491,6 +1520,20 @@ Prompt track:
   **exactly one active row per prompt_type across all 9 types**; `create_questionnaire_atom` still
   132's body `98693859182288f5b4a5430a5b7e8a18` (133 deliberately NOT applied).
   **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'questionnaire_checkin';`
+- **0011** — seed the LESSON TITLES prompt row (`prompt_type='lesson_titles'`) —
+  *** MOOSII ONLY ***, **DRAFT, PENDING Moosii.** ADDITIVE, on the same grounds as 0009/0010: no
+  CHECK on `prompt_type`, a guarded INSERT of a new type, nothing rewritten, no hash guard (those
+  are for prompt REWRITES). Behind `generate_lesson_titles`, which gives a freshly imported track's
+  lessons their parent-facing titles and descriptions in ONE call per track so they read as a set.
+  MOOSII ONLY because financial imports no curriculum — a twin would be an unused row whose voice
+  rules nobody had reviewed; if it ever imports one, it gets its own seed as 0010 did for check-ins.
+  The prompt is writing the **brief every card of that lesson is generated from**, not display copy
+  (the content batch's whole topical input is the lesson title + description,
+  `src/lib/contentContext.ts:13-27`), hence the 40–400-character description and the no-clinical-
+  terms rule. VERIFY checks the schema carries `internal_name`/`lesson_name`/`description`, that
+  the echo-the-shorthand rule and the no-scoring-yourself rule are both present, and that the
+  lesson ideation prompt is untouched.
+  **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'lesson_titles';`
 ## Why this matters
 - A file existing here does **not** prove it was applied — confirm against the live
   schema, not the folder listing.
