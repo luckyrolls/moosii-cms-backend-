@@ -479,6 +479,149 @@ commit atomically, or none do. Also creates one `segments` row per lesson
 
 ---
 
+### 2a-imp. Import a track from a spreadsheet — DELIVERED (migration 134)
+
+Admin JWT (`/tracks` is mounted behind the same `jwtAuthMiddleware` gate as `/lessons`).
+SYNCHRONOUS and LLM-free: it writes rows, nothing more. Titles, content and images all come
+afterwards, in that order.
+
+Michelle keeps her curriculum in a spreadsheet, one sheet per track. **The CMS parses the
+`.xlsx` client-side and sends the parsed rows — the file never reaches this service and is
+never stored.**
+
+```
+POST /tracks/import
+Authorization: Bearer <admin jwt>
+Body: {
+  dry_run?: boolean,              // default false
+  track: { id: string } | { name: string },   // EXACTLY one: add to, or create
+  topic_name: string,             // ONE topic for the whole sheet, by NAME
+  lessons: [{
+    internal_name: string,        // the sheet's Short Title — THE STABLE KEY
+    min_age_months: number,       // integer >= 0; floor(onset_weeks / 4.345), computed CMS-side
+    priority: number,             // positive integer; 300 + 20 x row index
+    curator_note?: string         // the source stamp: file, sheet, row, and the original WEEKS
+  }]
+}
+→ 200 { ok, track: {...}, topic, lessons_created, lessons_existing, lessons, exists }
+```
+
+**What a row becomes:**
+
+| column | value |
+|---|---|
+| `internal_name` | the Short Title, **verbatim and never rewritten** |
+| `lesson_name` | the same string, as a **placeholder** for the titles job |
+| `description` | **NULL** — the titles job writes it |
+| `min_child_age` | the caller's months |
+| `max_child_age` | **999**, the catalog's "no max" sentinel |
+| `priority` | the caller's value |
+| `topic_id` | the sheet's one topic, resolved from `topic_name` |
+| `curator_note` | the caller's source stamp |
+| `track_id` | **always explicit** |
+
+**⚠ `internal_name` is the key, not `lesson_name`** (migration 134's unique index on
+`(track_id, internal_name) WHERE internal_name IS NOT NULL AND archived_at IS NULL`). The
+import writes the Short Title into `lesson_name` only as a placeholder and the titles job
+**rewrites it**, so `lesson_name` cannot identify a row across imports — a second import of the
+same sheet would create a full set of duplicates. `internal_name` never changes, so it can.
+Archived rows are exempt (invariant 9): an archived lesson does not hold its handle, so its
+sheet row is re-importable.
+
+**⚠ `lessons.track_id` is nullable with a DEFAULT of the *New Parents* uuid.** A row that omits
+it lands in a real, wrong track with no error. The import always sends it explicitly, and the
+shared `LessonStubRow` type makes it non-optional so no future caller can forget.
+
+**Refusals, all before anything is written:**
+
+| | |
+|---|---|
+| **400 `invalid_import`** | **every** problem at once — a sheet that fails one row at a time is a bad afternoon. Covers: `track` not exactly one of `{id}`/`{name}`; missing `topic_name`; empty `lessons`; a blank `internal_name`; a **duplicate `internal_name` within the sheet** (case- and space-insensitive — the RPC's `DISTINCT ON` would otherwise collapse them silently and lose a lesson); a non-integer or negative `min_age_months`; a non-positive or non-integer `priority` |
+| **409 `track_exists`** | `{name}` was given and a **non-archived `'mem'` track of that name already exists**. Not a silent merge: two sheets with one name would interleave with no way to tell which rows came from where. The message carries the id to re-send as `{ id }`. Scoped to `'mem'` on purpose — the archived **legacy** tracks of the same names (`Gross Motor \| Typical Dev` and friends) are untouched, and a name existing there is not a conflict, because under migration 128 each group has its own tracks |
+| **422 `unresolved_topic`** | `topic_name` is outside the 12-row `topics` vocabulary. Shared resolver and shared message with `/lessons/coverage-accept` and `generate_lessons` (`src/lib/lessonStubs.ts`) |
+| **404 `not_found`** | `{id}` is not a track |
+
+**Idempotent.** A row whose `(track, internal_name)` is already live is reported in `exists` and
+**left untouched** — never updated, never duplicated. Re-importing an unchanged sheet creates
+nothing and returns `lessons_created: 0` with a note, not an error.
+
+**`dry_run: true`** runs the identical validation and the identical plan, writes nothing, and
+returns `would_create` / `already_exists` plus every row as it would be written (including the
+computed ages and the stamp) — what the CMS preview renders before the user confirms.
+
+**Creating the track:** `test_group: 'mem'`, `created_by` from the verified JWT, and
+**everything else left to the column defaults** (`weight` 30, `priority` 100, `description` and
+`track_type` NULL). It mirrors the CMS's own create path (moosii-cms `src/data/tracks.ts`)
+except that it does not invent a `track_type` — that column is free text already holding
+`Type4` and `type1`, so the CMS can set it on the track screen.
+
+**⚠ `archived_at` / `mode_archived` are NEVER written here.** The `BEFORE INSERT` trigger
+`tracks_mode_insert_default` (migration 128) decides: a track whose group is not the **current
+catalog mode** is born archived with `mode_archived = true`, exactly as a mode switch would
+have left it. So when the mode is not `'mem'`, the new track arrives **hidden** — which is
+correct, and which the response states as `track.hidden_by_mode` rather than leaving the CMS to
+report a successful import of a track the user cannot see.
+
+**⚠ ONE NON-ATOMIC SEAM.** The lessons are one transaction (the shared
+`create_lessons_with_segments` RPC); the track `INSERT` is a separate one, because supabase-js
+has no cross-statement transaction — the same constraint behind migrations 068/132/133. If the
+lesson insert fails on a run that just created the track, the route **deletes the track again**
+(it is brand new, has no lessons, and nothing can reference it yet) and says so in the error. A
+true single transaction would need one more SQL function; it is not in this slice.
+
+---
+
+### 2a-tit. Generate lesson titles — DELIVERED (prompt 0011)
+
+```
+POST /jobs   { type: "generate_lesson_titles", input: { track_id, internal_names?: string[] } }
+→ 202 { job_id }
+```
+
+Gives a freshly imported track's lessons their **parent-facing title and description**, in ONE
+call for the whole track.
+
+**Why one call:** the titles have to work as a set. Sixteen independently-generated titles
+repeat each other's openings and their descriptions overlap, because none knows what the others
+cover.
+
+**Why it is a prerequisite, not a polish step:** the content batch's entire topical brief is
+`Lesson title:` and `Description:` (`src/lib/contentContext.ts:13-27`). Without this step §2f
+would generate a lesson's cards from the words "Midline Breakthrough" and nothing else.
+
+**SCOPE** — the lessons it will touch, and nothing else:
+`archived_at IS NULL` · `is_published = false` · **`description IS NULL`** (the import's marker
+— only the import writes NULL there) · **`lesson_name = internal_name`** (belt and braces: a
+lesson someone has already titled by hand is left alone even if its description is still
+empty). `internal_names` narrows it further, for a per-lesson retry. Nothing in scope → `0`
+titled and a note, not an error.
+
+**⚠ IT WRITES THREE PLACES.** `create_lessons_with_segments` **copies** the lesson's name and
+description onto its segment at creation, and the content prompt reads the **segment's**
+(`generateSegmentContent.ts:280-284`). So the job updates `lessons.lesson_name`,
+`lessons.description`, **and** `segments.segment_name` + `segments.description`. The segment
+*name* matters as much as the description: the prompt adds a `Lesson part:` line only when the
+segment name differs from the lesson title, so leaving the old Short Title there would put a
+spurious "Lesson part: Midline Breakthrough" into every card prompt for that lesson.
+
+**Validation** (`src/lib/lessonTitles.ts`, pure and unit-tested) reuses the house retry
+(`MAX_GEN_ATTEMPTS = 3`): one entry per requested `internal_name` — **echoed back verbatim**, so
+titles match by identity and not by array position — no extras, none missing, none twice; title
+8–90 chars and description 40–400; a title that merely repeats the Short Title is refused (the
+step would have done nothing); and **no two titles alike within the track**.
+
+**Writes are per lesson and deliberately NOT one transaction:** a failure part-way leaves the
+earlier lessons correctly titled rather than rolling good work back, and a re-run picks up
+exactly those still untitled, because the scope is `description IS NULL`. `jobs.result` carries
+`titled[]` and `failures[]`.
+
+Prompt is DB-composed, `prompt_type = 'lesson_titles'` (**migration 0011, MOOSII ONLY** —
+financial imports no curriculum). Provider from `QUESTIONNAIRE_WRITER`. Provenance logs against
+`related_entity_type = 'track'` (added for this job: the call is track-scoped, so no single
+lesson is the entity).
+
+---
+
 ### 2b. Generate segment content — DELIVERED
 
 **⚠ Also refused with `409 segment_has_approved_images`** when any card in the segment holds an
