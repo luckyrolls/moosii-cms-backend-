@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 131 · Moosii 131** (main) + **0008**
+(Current APPLIED high-water, per project from 069: **financial 132 · Moosii 131** (main) + **0008**
 (prompt track). Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
 **082–083 are Moosii-only** (child-health seeds + classify prompt); **084–085, 087–091, 096–097, 100, 106, 114 and 116 are financial-only**
 (all APPLIED).
@@ -1346,6 +1346,52 @@ Main track:
   **UNDO:** drop the trigger, drop `segments_status_derived_guard()`, restore `recompute_seg_status`
   to the 129 body quoted in §2 (must hash back to `017a190f…`) with its 094 grants, drop
   `seg_status_derived(uuid)`. No rows written, nothing else to undo.
+
+- **132 — `create_questionnaire_atom`: a generated questionnaire written in ONE transaction** —
+  **APPLIED financial (2026-12-01) · PENDING Moosii.**
+  BOTH PROJECTS, schema only, no rows. `generate_questionnaire` wrote the atom with FOUR
+  PostgREST calls, i.e. four transactions, so a refusal on the last one left the earlier rows
+  behind. That is not hypothetical: job `97a1bf97-dce8-405b-860a-6a0b07f820d5` (Moosii,
+  2026-11-30 18:46Z) called gpt-4o, wrote questionnaire
+  `c5e4d6ac-7be6-439f-870b-956932d55daf` ("Adoption Readiness") with 1 question and 4 answers,
+  and was then refused on the rule insert by 128's same-group guard (mem host → live target).
+  Those rows are still on Moosii, unreferenced and unpublished — cleanup is REVIEW REQUIRED and
+  not part of this file; the sanctioned path is `DELETE /questionnaires/:id` (§2e-del), which
+  cascades. A SECOND, unrelated orphan (`be4def92-c512-41dd-90c9-9d06b3b8e04e`, "crawling",
+  `kind='checkin'`, legacy host, 2026-08-03) is NOT from this failure and must not be swept up
+  with it — a check-in may legitimately have no routing rule.
+  `create_questionnaire_atom(p_payload jsonb) RETURNS jsonb` writes the root, every question with
+  its answers, and the routing rule LAST (where the guard fires) in one transaction. One jsonb
+  payload so the column list lives in ONE place; every value read with `->>` and cast explicitly,
+  unknown keys ignored; `response` optional (a check-in has no rule). Same reasoning as
+  `set_lesson_published` (068). Validation of the model's output stays in `validateAtom`
+  (`generateQuestionnaire.ts`), where it is unit-tested. 094 posture: SECURITY DEFINER,
+  `SET search_path = public, pg_temp`, REVOKE from PUBLIC/anon/authenticated, GRANT EXECUTE to
+  `service_role` only. Body md5 (CR stripped): **`98693859182288f5b4a5430a5b7e8a18`**.
+  ⚠ **The VERIFY block was fixed BEFORE the first apply**, by a read-only preflight rather than by
+  a failed apply. As first drafted it proved atomicity with a CROSS-GROUP probe only — and
+  financial has exactly one catalog group (7 tracks, all `live`), so the "other group" track_id
+  came back NULL, a NULL `track_id` is a legal rule, the atom would have been ACCEPTED and VERIFY
+  would have called the function non-atomic and rolled the apply back. The same probe also omitted
+  `onboarding_image`, which is NOT NULL and whose default a NAMED column passing NULL does not
+  get, so it would have died on the FIRST insert and proven nothing while still printing a
+  reassuring NOTICE. Now: probe 1 is universal (a rule pointing at a nonexistent `track_id` dies
+  on `questionnaire_response_track_id_fkey`, 23503), probe 2 is 128's guard and is SKIPPED with a
+  NOTICE where only one group exists, each probe must be REFUSED (an acceptance is an explicit
+  failure, not inferred from a count), and the questionnaire, question AND answer counts must all
+  be unchanged afterwards.
+  Financial 2026-12-01: apply OK — `132 PRE-CHECK ok on domain financial` →
+  `132 VERIFY: nonexistent track_id (FK 23503) -> refused (… violates foreign ke…), 0 rows left
+  behind` → `132 VERIFY: one catalog group only on this project, so the cross-group probe was
+  skipped` → `132 VERIFY ok: create_questionnaire_atom is atomic (1 probe(s)), SECURITY DEFINER,
+  service_role only`. Post-apply read-only: `prosecdef=t`, `proconfig={"search_path=public,
+  pg_temp"}`, anon/authenticated EXECUTE **false**, service_role **true**, body md5 as above;
+  questionnaire/questions/answers/rules still **0 / 0 / 0 / 0**; zero rows named `132 VERIFY%`;
+  all five of 128's group guards still enabled.
+  ⚠ **CODE DEPENDENCY: the handler calls this function and does NOT degrade without it.** Moosii
+  must be applied BEFORE the slice is pushed, or `generate_questionnaire` breaks there.
+  **UNDO:** `DROP FUNCTION IF EXISTS public.create_questionnaire_atom(jsonb);` and revert the
+  handler to its four inserts. No rows written.
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
