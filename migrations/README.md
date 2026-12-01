@@ -22,8 +22,8 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 134 · Moosii 133** (main);
-prompt track **financial 0010 · Moosii 0009** — ⚠ the prompt track DIVERGES: **0009 is
+(Current APPLIED high-water, per project from 069: **financial 134 · Moosii 134** (main);
+prompt track **financial 0010 · Moosii 0011** — ⚠ the prompt track DIVERGES: **0009 is
 Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; see their
 entries). Both projects are APPLIED to their own prompt-track high-water. Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
 **082–083 are Moosii-only** (child-health seeds + classify prompt); **084–085, 087–091, 096–097, 100, 106, 114 and 116 are financial-only**
@@ -1449,7 +1449,7 @@ Main track:
   must hash back to `98693859…`) and revert the handler. No rows written.
 
 - **134 — a UNIQUE index on (track_id, internal_name) for LIVE lessons** —
-  **APPLIED financial (2026-12-01) · PENDING Moosii.**
+  **APPLIED financial (2026-12-01) · APPLIED Moosii (2026-12-01).**
   BOTH PROJECTS, schema only, no rows. The spreadsheet import's STABLE KEY. `lesson_name` cannot
   be it: the import writes the sheet's Short Title there only as a placeholder and the
   `generate_lesson_titles` job REWRITES it, so 061's `lessons_track_name_active_uq` stops matching
@@ -1474,6 +1474,12 @@ Main track:
   REUSABLE, 0 rows left behind` → `134 VERIFY ok`. Post-apply read-only: the index exists,
   `indisvalid = t`, predicate `((internal_name IS NOT NULL) AND (archived_at IS NULL))`, sitting
   beside `lessons_track_name_active_uq`; lessons/segments still **13 / 13**; zero rows named
+  `134 VERIFY%`; zero live (track_id, internal_name) groups with more than one row.
+  Moosii 2026-12-01: apply OK — same output, `0 live conflicts`, both VERIFY probes passing. This
+  is the project the predicate correction was found on: the two archived-duplicate groups in
+  `New Parents` are still there, and the index coexists with them exactly because of
+  `archived_at IS NULL`. Post-apply read-only: index present, `indisvalid = t`, same predicate,
+  beside `lessons_track_name_active_uq`; lessons/segments still **156 / 170**; zero rows named
   `134 VERIFY%`; zero live (track_id, internal_name) groups with more than one row.
   **UNDO:** `DROP INDEX IF EXISTS public.lessons_track_internal_name_active_uq;` (no rows written)
 
@@ -1521,9 +1527,9 @@ Prompt track:
   132's body `98693859182288f5b4a5430a5b7e8a18` (133 deliberately NOT applied).
   **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'questionnaire_checkin';`
 - **0011** — seed the LESSON TITLES prompt row (`prompt_type='lesson_titles'`) —
-  *** MOOSII ONLY ***, **DRAFT, PENDING Moosii.** ADDITIVE, on the same grounds as 0009/0010: no
-  CHECK on `prompt_type`, a guarded INSERT of a new type, nothing rewritten, no hash guard (those
-  are for prompt REWRITES). Behind `generate_lesson_titles`, which gives a freshly imported track's
+  *** MOOSII ONLY ***, **APPLIED Moosii (2026-12-01).** ADDITIVE, on the same grounds as
+  0009/0010: no CHECK on `prompt_type`, a guarded INSERT of a new type, nothing rewritten, no hash
+  guard (those are for prompt REWRITES). Behind `generate_lesson_titles`, which gives a freshly imported track's
   lessons their parent-facing titles and descriptions in ONE call per track so they read as a set.
   MOOSII ONLY because financial imports no curriculum — a twin would be an unused row whose voice
   rules nobody had reviewed; if it ever imports one, it gets its own seed as 0010 did for check-ins.
@@ -1533,6 +1539,11 @@ Prompt track:
   terms rule. VERIFY checks the schema carries `internal_name`/`lesson_name`/`description`, that
   the echo-the-shorthand rule and the no-scoring-yourself rule are both present, and that the
   lesson ideation prompt is untouched.
+  Moosii 2026-12-01: apply OK — `0011 PRE-CHECK ok on domain moosii` → `INSERT 0 1` →
+  `0011 VERIFY ok: lesson_titles seeded, ideation prompt untouched`. Post-apply read-only:
+  `system_message` md5 `83b260d3bf9e90df27cc79825b5425c7` (2062 chars), the `lesson` ideation row
+  untouched at md5 `6cfad49ff13a98c939c47ab1dff0b275`, and **one active row per prompt_type across
+  all 11 types** (`segment` at 9, which the partial unique index exempts).
   **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'lesson_titles';`
 ## Why this matters
 - A file existing here does **not** prove it was applied — confirm against the live
