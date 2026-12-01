@@ -19,13 +19,20 @@ export const CALLS_PER_UNIT = {
   content: 1,   // generateSegmentContent: one segment_content call
   quiz: 1,      // generateQuiz: one quiz call
   image: 2,     // generateSubSegmentImage: image_prompt_generate + image_generate
+  titles: 1,    // generateLessonTitles: ONE call for the whole track, not one per lesson
 } as const;
 
-/** Which logged operation stands for which unit when averaging. */
+/** Which logged operation stands for which unit when averaging.
+ *
+ *  ⚠ `titles` was MISSING until 2026-12-01, and the consequence was a silently zero estimate:
+ *  a `pipeline: 'titles'` dry run reported tokens_total 0 because the only call it makes was
+ *  not in this map, and a `full` estimate was understated by one titles call. Not a cache and
+ *  not a race — just an operation nobody had added. */
 export const OPERATION_FOR_UNIT = {
   content: ["segment_content", "segment_content_regen"],
   quiz: ["quiz"],
   image: ["image_prompt_generate", "image_generate"],
+  titles: ["lesson_titles_generate"],
 } as const;
 
 export type OpAverage = {
@@ -86,6 +93,7 @@ export async function loadEstimateBasis(windowDays = 90): Promise<EstimateBasis>
     ...OPERATION_FOR_UNIT.content,
     ...OPERATION_FOR_UNIT.quiz,
     ...OPERATION_FOR_UNIT.image,
+    ...OPERATION_FOR_UNIT.titles,
   ];
   const notes: string[] = [];
 
@@ -146,7 +154,14 @@ export async function loadCardsPerSegment(
   };
 }
 
-export type UnitCounts = { content: number; quiz: number; image: number };
+export type UnitCounts = {
+  content: number;
+  quiz: number;
+  image: number;
+  /** The titles CALL count — 1 per track when that stage runs, 0 otherwise. Optional so every
+   *  existing caller (the two batch previews) keeps working unchanged. */
+  titles?: number;
+};
 
 export type Estimate = {
   ai_calls: number;
@@ -154,12 +169,20 @@ export type Estimate = {
   tokens_out: number;
   tokens_total: number;
   /** Per unit kind, so a CMS can show where the cost sits. */
-  by_unit: Record<keyof UnitCounts, { units: number; ai_calls: number; tokens_total: number }>;
+  by_unit: Record<"content" | "quiz" | "image" | "titles", { units: number; ai_calls: number; tokens_total: number }>;
   /**
    * Image slots the CONTENT phase will create, which do not exist yet and are therefore NOT
    * in `ai_calls` above. null when there is no measured multiplier.
    */
   image_slots_content_will_create: { expected: number; low: number; high: number } | null;
+  /**
+   * ⚠ WHICH FIGURES HAVE NO HISTORY BEHIND THEM. An operation with zero logged calls averages
+   * to zero tokens, and a zero that LOOKS like a number is worse than no number: it reads as
+   * "this is free". Any unit kind with planned units but no measured basis is named here, and
+   * `complete` is false. A reader (or a CMS) can then say "unknown" instead of "0".
+   */
+  complete: boolean;
+  missing_basis: string[];
 };
 
 /** PURE. Multiply measured averages by planned units. */
@@ -178,7 +201,15 @@ export function estimateFor(counts: UnitCounts, basis: EstimateBasis): Estimate 
       out: avgOut("image_prompt_generate") + avgOut("image_generate"),
       total: avg("image_prompt_generate") + avg("image_generate"),
     },
+    titles: {
+      in: avgIn("lesson_titles_generate"),
+      out: avgOut("lesson_titles_generate"),
+      total: avg("lesson_titles_generate"),
+    },
   };
+
+  // Optional on UnitCounts so the two batch previews, which have no titles stage, are unchanged.
+  const titles = counts.titles ?? 0;
 
   const by_unit = {
     content: {
@@ -196,17 +227,44 @@ export function estimateFor(counts: UnitCounts, basis: EstimateBasis): Estimate 
       ai_calls: counts.image * CALLS_PER_UNIT.image,
       tokens_total: counts.image * perUnit.image.total,
     },
+    // The titles stage: ONE call for the whole track. Counted here so a titles-only estimate
+    // is a number rather than a silent zero.
+    titles: {
+      units: titles,
+      ai_calls: titles * CALLS_PER_UNIT.titles,
+      tokens_total: titles * perUnit.titles.total,
+    },
   };
+
+  // Any unit kind that is PLANNED but has no logged history behind it. Its average is 0, and a
+  // 0 presented as a figure reads as "free" — so it is named and `complete` goes false.
+  const missing_basis: string[] = [];
+  const check = (kind: keyof typeof by_unit, ops: readonly string[]) => {
+    if (by_unit[kind].units > 0 && ops.every((op) => (basis.operations[op]?.calls ?? 0) === 0)) {
+      missing_basis.push(kind);
+    }
+  };
+  check("content", OPERATION_FOR_UNIT.content);
+  check("quiz", OPERATION_FOR_UNIT.quiz);
+  check("image", OPERATION_FOR_UNIT.image);
+  check("titles", OPERATION_FOR_UNIT.titles);
 
   const cps = basis.cards_per_segment;
   return {
-    ai_calls: by_unit.content.ai_calls + by_unit.quiz.ai_calls + by_unit.image.ai_calls,
+    ai_calls:
+      by_unit.content.ai_calls + by_unit.quiz.ai_calls + by_unit.image.ai_calls + by_unit.titles.ai_calls,
     tokens_in:
-      counts.content * perUnit.content.in + counts.quiz * perUnit.quiz.in + counts.image * perUnit.image.in,
+      counts.content * perUnit.content.in + counts.quiz * perUnit.quiz.in +
+      counts.image * perUnit.image.in + titles * perUnit.titles.in,
     tokens_out:
-      counts.content * perUnit.content.out + counts.quiz * perUnit.quiz.out + counts.image * perUnit.image.out,
-    tokens_total: by_unit.content.tokens_total + by_unit.quiz.tokens_total + by_unit.image.tokens_total,
+      counts.content * perUnit.content.out + counts.quiz * perUnit.quiz.out +
+      counts.image * perUnit.image.out + titles * perUnit.titles.out,
+    tokens_total:
+      by_unit.content.tokens_total + by_unit.quiz.tokens_total +
+      by_unit.image.tokens_total + by_unit.titles.tokens_total,
     by_unit,
+    complete: missing_basis.length === 0,
+    missing_basis,
     image_slots_content_will_create:
       cps && counts.content > 0
         ? {

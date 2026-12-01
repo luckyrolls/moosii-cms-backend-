@@ -171,7 +171,11 @@ router.get("/:id/pipeline", async (req: Request, res: Response): Promise<void> =
             },
       calls: u?.ai_calls ?? 0,
       tokens: u?.tokens_total ?? 0,
-      failures: (cr?.errors as Array<{ unit: string; message: string }>) ?? [],
+      // PER-LESSON FAILURES, for every stage. The batches report `errors[{unit, message}]`;
+      // the titles job reports `failures[{internal_name, error}]`. Both are normalised to one
+      // shape here so the CMS renders one list and does not branch on the stage — a count and
+      // a reason were not enough to tell anyone WHICH lesson to look at.
+      failures: normaliseFailures(s.stage, cr),
       reason: s.reason,
     };
   });
@@ -305,6 +309,22 @@ router.post("/:id/resume", async (req: Request, res: Response): Promise<void> =>
       "fill_missing, images skip approved slots.",
   });
 });
+
+
+/** One failure shape across all three stages. The batches key by UNIT (`content:<seg_id>`),
+ *  the titles job by the lesson's internal_name — both are "which item, and what went wrong". */
+function normaliseFailures(
+  stage: StageName,
+  result: Record<string, unknown> | null
+): Array<{ item: string; message: string }> {
+  if (!result) return [];
+  if (stage === "titles") {
+    const rows = (result.failures as Array<{ internal_name?: string; error?: string }>) ?? [];
+    return rows.map((f) => ({ item: f.internal_name ?? "(unknown lesson)", message: f.error ?? "" }));
+  }
+  const rows = (result.errors as Array<{ unit?: string; message?: string }>) ?? [];
+  return rows.map((f) => ({ item: f.unit ?? "(unknown unit)", message: f.message ?? "" }));
+}
 
 function elapsed(from: string | null | undefined, to: string | null | undefined): number | null {
   if (!from) return null;

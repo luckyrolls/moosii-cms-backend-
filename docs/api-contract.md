@@ -790,6 +790,116 @@ holds full prompts and responses). Everything else it assembles from rows the CM
   on a pipeline started another way, never a guess
 - `resume_from` — the stage a resume would start at
 
+**THE FULL STATUS PAYLOAD.** Every field, so nobody has to read `src/routes/pipeline.ts` again:
+
+```jsonc
+{
+  "pipeline_job_id": "uuid",
+  "track_id": "uuid",
+  "track_name": "Gross Motor | Typical Dev",
+  "pipeline": "titles" | "titles_content" | "full" | null,
+
+  // `state` is the PIPELINE's view while it runs (from result.stages) and the job's own status
+  // once it is over. `job_status` is always the raw jobs.status, including 'stopped' (136).
+  "state": "running" | "succeeded" | "failed" | "stopped",
+  "job_status": "queued" | "running" | "succeeded" | "failed" | "stopped",
+
+  "created_at": "…", "started_at": "…", "finished_at": "…" | null,
+  "elapsed_seconds": 214,                 // to finished_at, or to NOW while running
+  "heartbeat_at": "…",                    // migration 135 — proof it is alive, not just 'running'
+  "stop_requested_at": "…" | null,        // migration 136
+  "stopped_before": "content" | null,     // a stage that never started because of a stop
+  "resumed_from": "uuid" | null,          // the job this one resumed
+  "resume_from": "content" | null,        // the stage a resume WOULD start at; null = all done
+
+  "stages": [{
+    "stage": "titles" | "content" | "images",
+    "state": "waiting" | "running" | "done" | "failed" | "stopped" | "skipped",
+    "job_id": "uuid" | null,
+    "job_status": "…" | null,             // the CHILD job's raw status
+    "started_at": "…" | null, "finished_at": "…" | null,
+    "elapsed_seconds": 202 | null,
+
+    // TITLES carries its own two counts; CONTENT and IMAGES carry the batch shape. Both are
+    // read from the child's LIVE result — the two batches write progress after every unit, so
+    // these are current, not final.
+    "items": { "titled": 16, "failed": 0 }
+          // | { "planned": 16, "done": 7, "failed": 1,
+          //     "current_unit": "content:9f2e…", "skipped_by_reason": { … } }
+
+    "calls": 8,                           // ai_generation_log by correlation_id = job_id
+    "tokens": 9480,
+
+    // PER-ITEM FAILURES, one shape for every stage: the batches report errors[{unit,message}]
+    // and the titles job reports failures[{internal_name,error}], both normalised to this.
+    "failures": [{ "item": "content:c4e2…", "message": "LLM stopped with finish_reason=\\"length\\"" }],
+
+    "reason": "…" | null                  // why this stage ended the pipeline, when it did
+  }],
+
+  "totals": { "ai_calls": 9, "tokens_total": 11860 },
+
+  // What the import recorded at enqueue time, so "so far vs estimate" is one subtraction.
+  // null on a pipeline started any other way — never a guess.
+  "estimate": { … } | null,
+
+  // Counts derived from the TRACK ITSELF, not from any job. A child's result can be stale if
+  // its process was killed; the track cannot be.
+  "track_now": {
+    "lessons": 16, "lessons_titled": 16,
+    "segments": 16, "segments_with_content": 7, "cards_with_an_image": 0
+  }
+}
+```
+
+**THE ESTIMATE SHAPE** (`estimate` above, and `estimate` in the dry-run response):
+
+```jsonc
+{
+  "pipeline": "full",
+  "stages": ["titles", "content", "images"],
+  "units": {
+    "titles_calls": 1,        // ONE call per track, not one per lesson
+    "content": 16,            // one segment per imported lesson
+    "quiz": 16,               // 0 when quizzes are off
+    "image": 119,             // ESTIMATED — see below
+    "image_is_estimated": true
+  },
+  "ai_calls": 255,
+  "tokens_in": 171000, "tokens_out": 72000, "tokens_total": 243000,
+  "by_unit": {
+    "content": { "units": 16, "ai_calls": 16, "tokens_total": 24896 },
+    "quiz":    { "units": 16, "ai_calls": 16, "tokens_total": 20160 },
+    "image":   { "units": 119, "ai_calls": 238, "tokens_total": 416619 },
+    "titles":  { "units": 1,  "ai_calls": 1,  "tokens_total": 2380 }
+  },
+  "image_units_are_estimated": true,
+  "complete": true,                 // false when a PLANNED unit kind has no logged history
+  "missing_basis": [],              // which kinds those are
+  "cards_per_segment": { "segments": 85, "avg": 7.42, "min": 4, "max": 10 },
+  "basis": { "window_days": 90, "window_from": "…", "notes": [] }
+}
+```
+
+**⚠ `complete` AND `missing_basis` EXIST BECAUSE A ZERO IS NOT A NUMBER.** An operation with no
+logged calls averages to zero tokens, and a zero presented as a figure reads as *"this is
+free"*. Any unit kind that is **planned but has no history** is named in `missing_basis` and
+`complete` goes false, so a CMS can show "unknown" rather than "0".
+
+That is not hypothetical: until 2026-12-01 the **titles stage was not in the estimate's
+operation map at all**, so a `pipeline: 'titles'` dry run reported `tokens_total: 0` and a
+`full` one was understated by one titles call. The cause was neither a cold cache nor a race —
+`lesson_titles_generate` was simply absent from `OPERATION_FOR_UNIT`. It is counted now, and a
+missing basis can no longer pass as a figure.
+
+**Quizzes.** `quizzes` on the import defaults to **TRUE when the pipeline includes the content
+stage** — an imported lesson is normally wanted with its quiz, and asking later means a second
+batch over the same segments. Pass `quizzes: false` to opt out. The **content batch's own
+default stays false**: this is the import's choice, passed explicitly, not a change to the
+batch. The batch still never gives an **activity** a quiz (skip reason `activity`), so "lessons
+only" needs nothing here. Quiz units are counted in the estimate; they do not change the image
+estimate, since quizzes create no cards. The dry run reports `would_generate_quizzes`.
+
 ---
 
 **`POST /jobs/:id/stop`** — requests a stop on the pipeline **and on its running child**. Both,
@@ -844,8 +954,11 @@ until the CMS asks for it in its own slice (Mark, 2026-12-01).
 | no `pipeline` | the standalone titles job, as before | `null` (or `disabled` / `nothing_created` / `enqueue_failed`) |
 | `pipeline` | the whole pipeline — **which runs the titles stage**, so the standalone job would be a duplicate | **`ran_in_pipeline`** |
 
-`400 invalid_import` for an unknown `pipeline`, and for a `pipeline` that includes content with
-no `tone_id`.
+`400 invalid_import` for an unknown `pipeline`, for a `pipeline` that includes content with no
+`tone_id`, and for a non-boolean `quizzes`.
+
+**`quizzes` defaults to TRUE when the pipeline includes the content stage** — see the estimate
+section above for why, and for what the content batch's own default still is.
 
 **The dry run estimates the WHOLE pipeline** (`estimate`, plus `would_run_pipeline`), from the
 same measured basis the batch previews use — `ai_generation_log` averages over a stated window,

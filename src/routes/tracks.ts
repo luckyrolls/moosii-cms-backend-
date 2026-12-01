@@ -215,6 +215,15 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   // is lessons x the measured average, labelled `image_is_estimated`, because reporting it as a
   // count would give the CMS a progress denominator that is fiction.
   const wantPipelineName = isPipelineName(payload.pipeline) ? payload.pipeline : null;
+  // QUIZZES default TRUE when the pipeline includes content (Mark, 2026-12-01) — an imported
+  // lesson is normally wanted with its quiz, and asking for it later means a second batch over
+  // the same segments. The content batch's OWN default stays false: this is the import's
+  // choice, passed explicitly, not a change to the batch. The batch still never gives an
+  // activity a quiz (`activity` skip reason), so "lessons only" needs nothing here.
+  const wantQuizzes =
+    wantPipelineName && stagesFor(wantPipelineName).includes("content")
+      ? payload.quizzes !== false
+      : payload.quizzes === true;
   let pipelineEstimate: Record<string, unknown> | null = null;
   if (wantPipelineName && plan.create.length > 0) {
     try {
@@ -222,19 +231,30 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       const counts = pipelineUnitCounts({
         stages: stagesFor(wantPipelineName),
         lessons: plan.create.length,
-        quizzes: payload.quizzes === true,
+        quizzes: wantQuizzes,
         cardsPerSegmentAvg: basis.cards_per_segment?.avg ?? null,
       });
-      const est = estimateFor({ content: counts.content, quiz: counts.quiz, image: counts.image }, basis);
+      // The titles call is passed THROUGH to estimateFor rather than added on afterwards, so
+      // its tokens are counted too. Adding only its call count was the bug that made a
+      // titles-only estimate read `tokens_total: 0`.
+      const est = estimateFor(
+        { content: counts.content, quiz: counts.quiz, image: counts.image, titles: counts.titles_calls },
+        basis
+      );
       pipelineEstimate = {
         pipeline: wantPipelineName,
         stages: stagesFor(wantPipelineName),
         units: counts,
-        // The titles stage is ONE call for the whole track, so it is added on top of the
-        // per-unit estimate rather than being a unit kind of its own.
-        ai_calls: est.ai_calls + counts.titles_calls,
+        ai_calls: est.ai_calls,
+        tokens_in: est.tokens_in,
+        tokens_out: est.tokens_out,
         tokens_total: est.tokens_total,
+        by_unit: est.by_unit,
         image_units_are_estimated: true,
+        // False when a planned unit kind has no logged history: its average is 0, and a 0 shown
+        // as a figure reads as "free". `missing_basis` names which.
+        complete: est.complete,
+        missing_basis: est.missing_basis,
         cards_per_segment: basis.cards_per_segment,
         basis: { window_days: basis.window_days, window_from: basis.window_from, notes: basis.notes },
       };
@@ -276,6 +296,7 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       titles_job_skipped: "dry_run",
       would_generate_titles: generateTitles,
       would_run_pipeline: wantPipelineName,
+      would_generate_quizzes: wantPipelineName ? wantQuizzes : null,
       estimate: pipelineEstimate,
       would_create: plan.create.length,
       already_exists: plan.exists.length,
@@ -412,7 +433,7 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
         track_id: resolvedTrackId,
         pipeline: wantPipeline,
         ...(payload.tone_id && { tone_id: payload.tone_id }),
-        ...(payload.quizzes !== undefined && { quizzes: payload.quizzes }),
+        quizzes: wantQuizzes,
         // Carried so GET /jobs/:id/pipeline can show "so far vs estimate" without recomputing.
         ...(pipelineEstimate && { estimate: pipelineEstimate }),
       });

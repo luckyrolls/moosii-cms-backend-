@@ -296,9 +296,11 @@ const basis: EstimateBasis = {
 };
 
 test("estimate: calls per unit are a property of the code path, not a measurement", () => {
-  assert.deepEqual(CALLS_PER_UNIT, { content: 1, quiz: 1, image: 2 });
+  // `titles` joined these on 2026-12-01: the titles stage makes ONE call for a whole track,
+  // and leaving it out of the model is what made a titles-only estimate report 0 tokens.
+  assert.deepEqual(CALLS_PER_UNIT, { content: 1, quiz: 1, image: 2, titles: 1 });
   const e = estimateFor({ content: 3, quiz: 2, image: 5 }, basis);
-  assert.equal(e.ai_calls, 3 * 1 + 2 * 1 + 5 * 2);
+  assert.equal(e.ai_calls, 3 * 1 + 2 * 1 + 5 * 2, "unchanged with no titles stage planned");
 });
 
 test("estimate: tokens are the measured averages multiplied out", () => {
@@ -328,4 +330,91 @@ test("estimate: a missing measured average contributes 0 rather than NaN", () =>
   assert.equal(e.tokens_total, 0);
   assert.equal(e.ai_calls, 8);                 // 2 content + 2 quiz + 2x2 image, known exactly
   assert.equal(e.image_slots_content_will_create, null);
+});
+
+// --- the estimate, after the zero-token fix (2026-12-01) ---------------------------------
+
+test("the titles stage contributes TOKENS, not just a call — the zero-estimate bug", () => {
+  // A basis with history for every operation, including the titles call.
+  const op = (calls: number, total: number) => ({
+    operation: "x", calls, avg_tokens_in: total * 0.7, avg_tokens_out: total * 0.3,
+    avg_tokens_total: total, window: "window" as const,
+  });
+  const basis = {
+    window_days: 90, window_from: "2026-09-02T00:00:00Z",
+    operations: {
+      segment_content: op(27, 1556), segment_content_regen: op(3, 1427), quiz: op(25, 1260),
+      image_prompt_generate: op(146, 1917), image_generate: op(146, 1584),
+      lesson_titles_generate: op(2, 2380),
+    },
+    cards_per_segment: { segments: 85, avg: 7.42, min: 4, max: 10 },
+    notes: [],
+  };
+
+  // A TITLES-ONLY pipeline: one call, and its tokens must be counted.
+  const titlesOnly = estimateFor({ content: 0, quiz: 0, image: 0, titles: 1 }, basis);
+  assert.equal(titlesOnly.ai_calls, 1);
+  assert.equal(titlesOnly.tokens_total, 2380, "a titles-only estimate must NOT be 0 tokens");
+  assert.equal(titlesOnly.complete, true);
+
+  // And a full pipeline now includes the titles call on top of the units.
+  const full = estimateFor({ content: 16, quiz: 16, image: 119, titles: 1 }, basis);
+  assert.equal(full.by_unit.titles.tokens_total, 2380);
+  assert.equal(
+    full.tokens_total,
+    16 * 1556 + 16 * 1260 + 119 * (1917 + 1584) + 2380,
+    "every stage's tokens, titles included"
+  );
+});
+
+test("an estimate with NO history behind a planned unit is marked incomplete, not zero", () => {
+  const empty = { operation: "x", calls: 0, avg_tokens_in: 0, avg_tokens_out: 0, avg_tokens_total: 0, window: "all_time" as const };
+  const basis = {
+    window_days: 90, window_from: "2026-09-02T00:00:00Z",
+    operations: {
+      segment_content: empty, segment_content_regen: empty, quiz: empty,
+      image_prompt_generate: empty, image_generate: empty, lesson_titles_generate: empty,
+    },
+    cards_per_segment: null,
+    notes: [],
+  };
+  const est = estimateFor({ content: 16, quiz: 0, image: 0, titles: 1 }, basis);
+  assert.equal(est.tokens_total, 0);
+  assert.equal(est.complete, false, "a 0 that LOOKS like a number must be flagged");
+  assert.deepEqual(est.missing_basis.sort(), ["content", "titles"]);
+});
+
+test("a unit kind that is NOT planned does not count as missing basis", () => {
+  const op = { operation: "x", calls: 9, avg_tokens_in: 70, avg_tokens_out: 30, avg_tokens_total: 100, window: "window" as const };
+  const empty = { ...op, calls: 0, avg_tokens_total: 0, avg_tokens_in: 0, avg_tokens_out: 0 };
+  const basis = {
+    window_days: 90, window_from: "2026-09-02T00:00:00Z",
+    operations: {
+      segment_content: op, segment_content_regen: op, quiz: empty,
+      image_prompt_generate: empty, image_generate: empty, lesson_titles_generate: op,
+    },
+    cards_per_segment: null, notes: [],
+  };
+  // No quizzes and no images planned, so their empty basis is irrelevant.
+  const est = estimateFor({ content: 4, quiz: 0, image: 0, titles: 1 }, basis);
+  assert.equal(est.complete, true);
+  assert.deepEqual(est.missing_basis, []);
+});
+
+test("the two batch previews keep working with no titles count at all", () => {
+  const op = { operation: "x", calls: 9, avg_tokens_in: 70, avg_tokens_out: 30, avg_tokens_total: 100, window: "window" as const };
+  const basis = {
+    window_days: 90, window_from: "2026-09-02T00:00:00Z",
+    operations: {
+      segment_content: op, segment_content_regen: op, quiz: op,
+      image_prompt_generate: op, image_generate: op, lesson_titles_generate: op,
+    },
+    cards_per_segment: null, notes: [],
+  };
+  // `titles` omitted: the content/image previews never run that stage.
+  const est = estimateFor({ content: 2, quiz: 2 as number, image: 2 }, basis);
+  assert.equal(est.by_unit.titles.units, 0);
+  assert.equal(est.by_unit.titles.tokens_total, 0);
+  assert.equal(est.ai_calls, 2 * 1 + 2 * 1 + 2 * 2, "unchanged: 8 calls, no titles call");
+  assert.equal(est.complete, true, "an unplanned titles stage is not missing basis");
 });

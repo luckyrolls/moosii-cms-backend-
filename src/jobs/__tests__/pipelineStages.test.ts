@@ -257,3 +257,19 @@ test("stopRequested is true only for a real timestamp", () => {
   assert.equal(stopRequested(null), false);
   assert.equal(stopRequested(undefined), false);
 });
+
+// --- quizzes in the estimate -------------------------------------------------------------
+
+test("quizzes add a unit per lesson to the pipeline's counts", () => {
+  const on = pipelineUnitCounts({ stages: ["titles", "content", "images"], lessons: 16, quizzes: true, cardsPerSegmentAvg: 7.42 });
+  const off = pipelineUnitCounts({ stages: ["titles", "content", "images"], lessons: 16, quizzes: false, cardsPerSegmentAvg: 7.42 });
+  assert.equal(on.quiz, 16);
+  assert.equal(off.quiz, 0);
+  // Quizzes do not change how many cards get made, so the image estimate is identical.
+  assert.equal(on.image, off.image);
+});
+
+test("quizzes are only ever counted when the content stage runs", () => {
+  const c = pipelineUnitCounts({ stages: ["titles"], lessons: 16, quizzes: true, cardsPerSegmentAvg: 7.42 });
+  assert.equal(c.quiz, 0, "no content stage, no quiz units — a quiz needs cards");
+});
