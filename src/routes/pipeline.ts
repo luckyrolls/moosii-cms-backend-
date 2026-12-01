@@ -40,16 +40,20 @@ type PipelineResultShape = {
 /** Live calls + tokens for one child job, summed from ai_generation_log by correlation_id —
  *  the convention every handler already follows (`correlation_id` = the job's own id). */
 async function usageForJob(jobId: string): Promise<{ ai_calls: number; tokens_total: number }> {
+  // ⚠ THE TWO JSON PATHS, NOT THE `response` COLUMN. An image provider's raw response carries
+  // the base64 image, so those rows average 1.3 MB and one image run's log came to 86 MB.
+  // Selecting the column here would pull all of it on EVERY POLL of this endpoint — the same
+  // read that OOM-killed a live batch on 2026-12-01, except on a path the CMS hits every few
+  // seconds. `batchEstimate` and `batchUsage` select it this way too.
   const { data, error } = await db
     .from("ai_generation_log")
-    .select("response")
+    .select("usage:response->usage, um:response->usageMetadata")
     .eq("correlation_id", jobId);
   if (error || !data) return { ai_calls: 0, tokens_total: 0 };
 
   let tokens = 0;
-  for (const row of data as Array<{ response: unknown }>) {
-    const r = (row.response ?? {}) as { usage?: unknown; usageMetadata?: unknown };
-    const u = extractUsage({ usage: r.usage, usageMetadata: r.usageMetadata });
+  for (const row of data as Array<{ usage: unknown; um: unknown }>) {
+    const u = extractUsage({ usage: row.usage, usageMetadata: row.um });
     if (u) tokens += u.tokens_total;
   }
   return { ai_calls: data.length, tokens_total: tokens };

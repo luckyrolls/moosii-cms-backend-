@@ -11,6 +11,7 @@ import type { Job } from "../registry";
 import { composeUserMessage } from "../../lib/segmentPrompt";
 import { loadGrounding } from "../../lib/sourceDocuments";
 import { renderReferenceDocuments, groundingSnapshot, groundingNote } from "../../lib/grounding";
+import { describeDbError } from "../../lib/dbError";
 
 // database.types.ts predates migration 0001_prompts_refactor (new prompts columns +
 // prompt_blocks table). Use untyped alias until types are regenerated.
@@ -71,7 +72,7 @@ export const structureDbDeps: StructureDeps = {
   async loadBlockById(blockId) {
     if (!blockId) return null;
     const { data, error } = await db.from("prompt_blocks").select("id, name, content, is_active").eq("id", blockId).single();
-    if (error || !data) throw new Error(`Failed to load structure block (id: ${blockId}): ${error?.message}`);
+    if (error || !data) throw new Error(`Failed to load structure block (id: ${blockId}): ${describeDbError(error)}`);
     return data as BlockRow;
   },
   async loadStructureBlockByName(name) {
@@ -90,7 +91,7 @@ export async function loadBlock(blockId: string | null, label: string): Promise<
     .eq("id", blockId)
     .single();
   if (error || !data) {
-    throw new Error(`Failed to load ${label} block (id: ${blockId}): ${error?.message}`);
+    throw new Error(`Failed to load ${label} block (id: ${blockId}): ${describeDbError(error)}`);
   }
   return (data as { content: string }).content;
 }
@@ -335,7 +336,7 @@ export async function generateSegmentContent(input: Input & { correlationId?: st
     .insert(rowsToInsert)
     .select("id, title, sequence");
   if (insertErr || !inserted) {
-    throw new Error(`Failed to insert sub_segments for seg ${seg_id}: ${insertErr?.message}`);
+    throw new Error(`Failed to insert sub_segments for seg ${seg_id}: ${describeDbError(insertErr)}`);
   }
 
   // Optional one-action flow: generate quiz from the just-written cards,

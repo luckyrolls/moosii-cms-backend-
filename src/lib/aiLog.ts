@@ -1,4 +1,5 @@
 import { supabase } from "../supabase";
+import { redactBulkStrings } from "./redact";
 
 export type AiLogInput = {
   correlationId: string;
@@ -21,6 +22,7 @@ export type AiLogInput = {
 };
 
 // Never throws — logging failure must not break generation.
+
 export async function logAiCall(input: AiLogInput): Promise<void> {
   try {
     // `blocks` jsonb column postdates database.types.ts — untyped bridge for this insert.
@@ -29,7 +31,8 @@ export async function logAiCall(input: AiLogInput): Promise<void> {
       correlation_id:      input.correlationId,
       operation:           input.operation,
       prompt:              input.prompt,
-      response:            input.response,
+      // Redacted: an image response carries the image itself. See redactBulkStrings.
+      response:            redactBulkStrings(input.response) as never,
       model:               input.model ?? null,
       latency_ms:          input.latencyMs ?? null,
       related_entity_type: input.relatedEntityType ?? null,

@@ -8,6 +8,7 @@ import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import { applyCandidateArrival } from "../../lib/cardReview";
 import type { Job } from "../registry";
 import { DOMAIN } from "../../lib/domain";
+import { describeDbError } from "../../lib/dbError";
 
 type Input = {
   sub_segment_id: string;
@@ -239,7 +240,7 @@ export async function generateSubSegmentImage(
     .single();
 
   if (insertErr || !contentImage) {
-    throw new Error(`Failed to insert content_images row: ${insertErr?.message}`);
+    throw new Error(`Failed to insert content_images row: ${describeDbError(insertErr)}`);
   }
 
   await logAiCall({

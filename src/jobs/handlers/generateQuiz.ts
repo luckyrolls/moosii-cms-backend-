@@ -5,6 +5,7 @@ import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import { loadBlock } from "./generateSegmentContent";
 import type { Job } from "../registry";
 import { loadPromptBanInstruction } from "../../lib/voiceLint";
+import { describeDbError } from "../../lib/dbError";
 
 // database.types.ts predates migrations 0001/0002. Use untyped alias.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,7 +56,7 @@ async function loadQuizPromptRow(): Promise<QuizPromptRow> {
     .single();
 
   if (error || !data) {
-    throw new Error(`No active quiz prompt row found: ${error?.message}`);
+    throw new Error(`No active quiz prompt row found: ${describeDbError(error)}`);
   }
 
   const row = data as unknown as QuizPromptRow;
@@ -293,7 +294,7 @@ export async function generateQuiz(opts: {
       .single();
 
     if (qInsertErr || !insertedQ) {
-      throw new Error(`Failed to insert quiz_question for seg ${seg_id}: ${qInsertErr?.message}`);
+      throw new Error(`Failed to insert quiz_question for seg ${seg_id}: ${describeDbError(qInsertErr)}`);
     }
 
     const answersToInsert = q.answers.map((a) => ({

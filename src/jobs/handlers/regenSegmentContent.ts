@@ -17,6 +17,7 @@ import type { SizeNumbers } from "../../lib/sizeProfile";
 import { loadGrounding } from "../../lib/sourceDocuments";
 import { renderReferenceDocuments, groundingSnapshot, groundingNote } from "../../lib/grounding";
 import type { Job } from "../registry";
+import { describeDbError } from "../../lib/dbError";
 
 type Scope = "whole_segment" | "single_card";
 
@@ -238,7 +239,7 @@ export async function regenSegmentContentHandler(job: Job): Promise<unknown> {
       .insert(rowsToInsert)
       .select("id, title, sequence");
     if (insertErr || !inserted) {
-      throw new Error(`Failed to insert new sub_segments for seg ${seg_id}: ${insertErr?.message}`);
+      throw new Error(`Failed to insert new sub_segments for seg ${seg_id}: ${describeDbError(insertErr)}`);
     }
 
     // Reset content-approval: the freshly-inserted cards default to review_state='draft'

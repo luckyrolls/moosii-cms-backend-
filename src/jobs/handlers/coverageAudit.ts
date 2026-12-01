@@ -5,6 +5,7 @@ import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import type { Job } from "../registry";
 import { DOMAIN } from "../../lib/domain";
 import { domainHasAgeAxis, resolveCoverageAgeSpan } from "../../lib/ageAxis";
+import { describeDbError } from "../../lib/dbError";
 
 // Untyped alias for the prompts row (this prompt_type postdates database.types),
 // matching generateLessons.ts.
@@ -67,7 +68,7 @@ async function loadCoverageAuditPromptRow(): Promise<CoverageAuditPromptRow> {
     .eq("prompt_type", "coverage_audit")
     .eq("is_active", true)
     .single();
-  if (error || !data) throw new Error(`No active coverage_audit prompt row found: ${error?.message}`);
+  if (error || !data) throw new Error(`No active coverage_audit prompt row found: ${describeDbError(error)}`);
   const row = data as CoverageAuditPromptRow;
   if (!row.system_message) throw new Error("coverage_audit prompt row has no system_message");
   if (!row.output_schema) throw new Error("coverage_audit prompt row has no output_schema");
@@ -127,7 +128,7 @@ export async function coverageAuditHandler(job: Job): Promise<unknown> {
   // Step 1 (VERBATIM from generate_lessons) — track name + description.
   const { data: track, error: trackErr } = await supabase
     .from("tracks").select("track_name, description").eq("id", track_id).single();
-  if (trackErr || !track) throw new Error(`Track not found: ${track_id} (${trackErr?.message})`);
+  if (trackErr || !track) throw new Error(`Track not found: ${track_id} (${describeDbError(trackErr)})`);
 
   // Topics allow-set — injected verbatim; the accept endpoint resolves against the same set.
   const { data: topics, error: topicsErr } = await supabase

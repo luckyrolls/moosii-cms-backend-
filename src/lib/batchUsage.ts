@@ -15,13 +15,23 @@
 // ---------------------------------------------------------------------------
 
 import { supabase } from "../supabase";
+import { describeDbError } from "./dbError";
 import { extractUsage, type Usage } from "./aiUsage";
 
 export type LogRow = {
   operation: string | null;
   related_entity_type: string | null;
   related_entity_id: string | null;
-  response: unknown;
+  /**
+   * ⚠ NOT the whole `response` column — only the two usage objects, selected by JSON path.
+   *
+   * Reading the full column here OOM-killed a live image batch on 2026-12-01, AFTER its last
+   * unit: an image provider's raw response carries the base64 image, so those rows average
+   * 1.3 MB and one run's log came to 86 MB. Pulling that into Node to read a token count, on a
+   * 512 MB instance, ended the process. `extractUsage` only ever wanted these two keys, and
+   * `batchEstimate` was already selecting them this way — this now matches it.
+   */
+  response: { usage?: unknown; usageMetadata?: unknown };
 };
 
 export type RunUsage = {
@@ -34,15 +44,27 @@ export type RunUsage = {
 
 /** Every logged call for one run. Read-only; a failure returns [] (never breaks a report). */
 export async function loadRunLog(jobId: string): Promise<LogRow[]> {
+  // The two JSON paths, NOT the column. See LogRow.response.
   const { data, error } = await supabase
     .from("ai_generation_log")
-    .select("operation, related_entity_type, related_entity_id, response")
+    .select("operation, related_entity_type, related_entity_id, usage:response->usage, um:response->usageMetadata")
     .eq("correlation_id", jobId);
   if (error) {
-    console.error(`[batchUsage] failed to read ai_generation_log for ${jobId}: ${error.message}`);
+    console.error(`[batchUsage] failed to read ai_generation_log for ${jobId}: ${describeDbError(error)}`);
     return [];
   }
-  return (data ?? []) as LogRow[];
+  return ((data ?? []) as unknown as Array<{
+    operation: string | null;
+    related_entity_type: string | null;
+    related_entity_id: string | null;
+    usage: unknown;
+    um: unknown;
+  }>).map((r) => ({
+    operation: r.operation,
+    related_entity_type: r.related_entity_type,
+    related_entity_id: r.related_entity_id,
+    response: { usage: r.usage, usageMetadata: r.um },
+  }));
 }
 
 /** PURE. Run totals, plus how many calls had nothing to attribute them to. */

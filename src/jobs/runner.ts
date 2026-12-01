@@ -8,6 +8,7 @@ import {
   SWEEP_INTERVAL_MS,
   type SweepCandidate,
 } from "./orphans";
+import { describeDbError } from "../lib/dbError";
 import {
   enqueueRebuildIfIdle,
   type EnqueueResult,
@@ -41,7 +42,7 @@ export async function createJob(
     .single();
 
   if (error || !data) {
-    throw new Error(`Failed to create job: ${error?.message}`);
+    throw new Error(`Failed to create job: ${describeDbError(error)}`);
   }
 
   return data.id;

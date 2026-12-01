@@ -5,6 +5,7 @@ import { getLLMClient } from "../../llm";
 import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import { loadPromptBanInstruction } from "../../lib/voiceLint";
 import type { Job } from "../registry";
+import { describeDbError } from "../../lib/dbError";
 
 // Untyped alias for prompts + RPC (database.types.ts predates 0001/0004/010/011),
 // matching generateQuiz.ts.
@@ -52,7 +53,7 @@ async function loadLessonPromptRow(): Promise<LessonPromptRow> {
     .eq("prompt_type", "lesson")
     .eq("is_active", true)
     .single();
-  if (error || !data) throw new Error(`No active lesson prompt row found: ${error?.message}`);
+  if (error || !data) throw new Error(`No active lesson prompt row found: ${describeDbError(error)}`);
   const row = data as LessonPromptRow;
   if (!row.system_message) throw new Error("Lesson prompt row has no system_message");
   if (!row.output_schema)  throw new Error("Lesson prompt row has no output_schema");
@@ -122,7 +123,7 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
     .select("track_name, description")
     .eq("id", track_id)
     .single();
-  if (trackErr || !track) throw new Error(`Track not found: ${track_id} (${trackErr?.message})`);
+  if (trackErr || !track) throw new Error(`Track not found: ${track_id} (${describeDbError(trackErr)})`);
 
   // Step 2 — topics (allowed set, injected verbatim + used for resolution)
   const { data: topics, error: topicsErr } = await supabase
@@ -263,7 +264,7 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
     data: LessonCreateRow[] | null;
     error: { message: string } | null;
   };
-  if (rpcErr || !createdLessons) throw new Error(`Lesson+segment insert failed: ${rpcErr?.message}`);
+  if (rpcErr || !createdLessons) throw new Error(`Lesson+segment insert failed: ${describeDbError(rpcErr)}`);
   const summary = summarizeLessonCreate(createdLessons);
 
   return {
