@@ -33,6 +33,10 @@ async function withServer(fn: (base: string) => Promise<void>): Promise<void> {
   }
 }
 
+/** The stop flag, stubbed off. Injected everywhere so the suite does not pay for a per-unit
+ *  read against the 503 stub server — and so the stop PATH can be driven deliberately below. */
+const NO_STOP = async () => false;
+
 const get = async (base: string, path: string): Promise<Json> => {
   const res = await fetch(`${base}${path}`);
   return { status: res.status, json: await res.json().catch(() => null) };
@@ -135,7 +139,7 @@ test("content run: per_lesson carries planned/done/failed and the errors, per le
 
   const result = await executeTrackContent("job-1", planned, "tone-1", async (unit) => {
     if (unit.ref === "content:s2") throw new Error("model said no");
-  });
+  }, NO_STOP);
 
   assert.equal(result.total, 3);
   assert.equal(result.done, 2);
@@ -184,7 +188,7 @@ test("image run: per_lesson reports image_calls, and tokens stay null on this ba
     editorial: { lessons_eligible: 2, lessons_without_editorial_approval: 1 },
   };
 
-  const result = await executeTrackImages("job-2", planned, async () => {});
+  const result = await executeTrackImages("job-2", planned, async () => {}, NO_STOP);
 
   assert.equal(result.total, 2);
   assert.equal(result.done, 2);
@@ -289,7 +293,7 @@ test("greenfield track, quizzes on, concurrency >= 2: EVERY quiz succeeds", asyn
     if (!cards.has(u.seg_id)) {
       throw new Error("This segment has no content cards yet, so there is nothing to write a quiz about.");
     }
-  });
+  }, NO_STOP);
 
   assert.equal(result.total, 14, "7 content + 7 quiz units are still counted separately");
   assert.equal(result.done, 14);
@@ -314,7 +318,7 @@ test("a content failure SKIPS that segment's quiz with reason content_failed", a
   const result = await executeTrackContent("job-fail", planned as never, "tone-1", async (u) => {
     attempted.push(u.ref);
     if (u.ref === "content:s1") throw new Error("the model refused");
-  });
+  }, NO_STOP);
 
   // s1: content failed, quiz never attempted. s2: both ran.
   assert.deepEqual(attempted.sort(), ["content:s1", "content:s2", "quiz:s2"]);
@@ -345,8 +349,89 @@ test("a quiz-only segment is unaffected by another segment's content failure", a
 
   const result = await executeTrackContent("job-mixed", planned as never, "tone-1", async (u) => {
     if (u.ref === "content:s1") throw new Error("boom");
-  });
+  }, NO_STOP);
   assert.equal(result.done, 1, "quiz:s9 still ran");
   assert.equal(result.failed, 1);
   assert.equal(result.skipped_by_reason.content_failed, 1);
+});
+
+// --- STOP, mid-stage (migration 136) -----------------------------------------------------
+
+test("content: a stop between units finishes the unit in flight and ends 'stopped'", async () => {
+  const { planTrackContent, executeTrackContent } = await import(
+    "../../jobs/handlers/generateTrackContent"
+  );
+  void planTrackContent;
+
+  // Seven content-only units; stop is requested once the second has run.
+  const planned = {
+    plan: Array.from({ length: 7 }, (_, i) => ({
+      type: "content" as const, seg_id: `s${i}`, ref: `content:s${i}`, lesson_id: `l${i}`,
+    })),
+    skipped_approved: 0,
+    skipped_by_reason: { published: 0, archived: 0, approved_content: 0, approved_images: 0, resume: 0, activity: 0, not_editorially_approved: 0, no_content: 0, content_failed: 0 },
+    lessons: Array.from({ length: 7 }, (_, i) => ({ lesson_id: `l${i}`, lesson_name: `L${i}` })),
+    skipped: [],
+  };
+  const withTasks = { ...planned, tasks: planned.plan.map((u) => ({ kind: "content" as const, unit: u })) };
+
+  let ran = 0;
+  const result = await executeTrackContent(
+    "job-stop", withTasks as never, "tone-1",
+    async () => { ran += 1; },
+    // Stop requested after two units have completed.
+    async () => ran >= 2
+  );
+
+  assert.equal(result.status, "stopped", "a stop is not a failure and not a success");
+  assert.ok(result.done >= 1 && result.done < 7, `expected a partial run, got ${result.done}/7`);
+  assert.equal(result.failed, 0, "abandoned units are NOT failures");
+  assert.ok((result.stopped_remaining ?? 0) > 0, "it should report how much was left");
+  assert.equal(result.done + (result.stopped_remaining ?? 0), 7, "done + remaining accounts for the plan");
+});
+
+test("content: no stop means the whole plan runs, as before", async () => {
+  const { executeTrackContent } = await import("../../jobs/handlers/generateTrackContent");
+  const plan = Array.from({ length: 4 }, (_, i) => ({
+    type: "content" as const, seg_id: `t${i}`, ref: `content:t${i}`, lesson_id: `m${i}`,
+  }));
+  const planned = {
+    plan,
+    skipped_approved: 0,
+    skipped_by_reason: { published: 0, archived: 0, approved_content: 0, approved_images: 0, resume: 0, activity: 0, not_editorially_approved: 0, no_content: 0, content_failed: 0 },
+    lessons: plan.map((u) => ({ lesson_id: u.lesson_id, lesson_name: u.lesson_id })),
+    skipped: [],
+    tasks: plan.map((u) => ({ kind: "content" as const, unit: u })),
+  };
+  const result = await executeTrackContent("job-nostop", planned as never, "tone-1", async () => {}, NO_STOP);
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.done, 4);
+  assert.equal(result.stopped_remaining, undefined, "no stop, no remaining count");
+});
+
+test("images: a stop between slots ends 'stopped' with its partial results", async () => {
+  const { executeTrackImages } = await import("../../jobs/handlers/generateTrackImages");
+  const plan = Array.from({ length: 6 }, (_, i) => ({
+    sub_segment_id: `ss${i}`, ref: `image:ss${i}`, lesson_id: `l${i % 2}`,
+  }));
+  const planned = {
+    plan,
+    skipped_no_content: 0,
+    skipped_by_reason: { published: 0, archived: 0, approved_content: 0, approved_images: 0, resume: 0, activity: 0, not_editorially_approved: 0, no_content: 0, content_failed: 0 },
+    lessons: [{ lesson_id: "l0", lesson_name: "A" }, { lesson_id: "l1", lesson_name: "B" }],
+    skipped: [],
+    editorial: null,
+  };
+
+  let ran = 0;
+  const result = await executeTrackImages(
+    "job-stop-img", planned as never,
+    async () => { ran += 1; },
+    async () => ran >= 3
+  );
+
+  assert.equal(result.status, "stopped");
+  assert.ok(result.done >= 1 && result.done < 6, `expected a partial run, got ${result.done}/6`);
+  assert.equal(result.failed, 0);
+  assert.equal(result.done + (result.stopped_remaining ?? 0), 6);
 });

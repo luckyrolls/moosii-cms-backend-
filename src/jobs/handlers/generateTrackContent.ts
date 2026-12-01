@@ -22,6 +22,7 @@ import {
   type UnitOutcome,
 } from "../../lib/batchReport";
 import { lessonTokensForRun } from "../../lib/batchUsage";
+import { isStopRequested } from "../stopFlag";
 
 // ---------------------------------------------------------------------------
 // generate_track_content — ORCHESTRATOR over the existing per-unit generators.
@@ -107,7 +108,7 @@ export function pairUnits(plan: Unit[]): Task[] {
 }
 
 export type BatchResult = {
-  status: "running" | "succeeded" | "completed_with_errors";
+  status: "running" | "succeeded" | "completed_with_errors" | "stopped";
   total: number;
   done: number;
   failed: number;
@@ -131,6 +132,9 @@ export type BatchResult = {
     tokens_total: number;
     unattributed_calls: number;
   } | null;
+  // Migration 136: set only when a stop was requested — how many tasks were abandoned, so a
+  // resume can say what is left rather than re-planning to find out.
+  stopped_remaining?: number;
 };
 
 const CONCURRENCY = parseInt(process.env.BATCH_CONCURRENCY ?? "2", 10);
@@ -381,7 +385,11 @@ const realRunUnit: RunUnit = makeRunUnit({ generate: generateSegmentContent, rec
 export async function executeTrackContent(
   jobId: string, planned: ContentPlan,
   tone_id: string,
-  runUnit: RunUnit = realRunUnit
+  runUnit: RunUnit = realRunUnit,
+  // Injected for the same reason runUnit is: a test must be able to drive the stop path, and
+  // the default read is a per-unit round trip the stub server would otherwise answer slowly.
+  // In production this is one indexed read by primary key against a unit that takes seconds.
+  stopCheck: (jobId: string) => Promise<boolean> = isStopRequested
 ): Promise<BatchResult> {
   const plan = planned.plan;
   // SLICE A2 — per-lesson rows, rebuilt from the plan + outcomes on every progress write. The
@@ -437,8 +445,19 @@ export async function executeTrackContent(
   };
 
   const queue = [...planned.tasks];
+  // STOP (migration 136): checked BETWEEN tasks, never mid-unit. A unit is seconds, and killing
+  // one mid-way would leave exactly the half-written state this batch exists to avoid — a
+  // segment with some cards, a quiz with no questions. So the task in flight finishes and the
+  // queue is abandoned; everything already done keeps its result and its per-lesson row.
+  let stopped = false;
   const worker = async () => {
     for (;;) {
+      if (stopped) return;
+      if (await stopCheck(jobId)) {
+        stopped = true;
+        return;
+      }
+
       const task = queue.shift();
       if (!task) return;
 
@@ -473,7 +492,15 @@ export async function executeTrackContent(
   );
 
   result.current_unit = null;
-  result.status = result.failed > 0 ? "completed_with_errors" : "succeeded";
+  // A STOPPED run is not a failed one and must not be reported as either `succeeded` or
+  // `completed_with_errors`: the units it never reached are not errors, they were abandoned on
+  // purpose. `stopped_remaining` says how much was left so a resume has a number to show.
+  if (stopped) {
+    result.status = "stopped";
+    result.stopped_remaining = queue.length;
+  } else {
+    result.status = result.failed > 0 ? "completed_with_errors" : "succeeded";
+  }
 
   // SLICE A2 — what it cost, read back from ai_generation_log by this job's correlation id.
   // A failure here is logged and leaves `usage` null / tokens 0: a report must never turn a

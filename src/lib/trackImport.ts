@@ -15,6 +15,8 @@
 // ---------------------------------------------------------------------------
 
 /** One parsed sheet row, as the CMS sends it. */
+import { isPipelineName, stagesFor, PIPELINES } from "../jobs/pipelineStages";
+
 export type ImportLesson = {
   internal_name: string;
   min_age_months: number;
@@ -36,6 +38,19 @@ export type ImportPayload = {
    *  an imported lesson is unusable until it has a title and a description, so the common
    *  case should not need a second deliberate action. */
   generate_titles?: boolean;
+  /**
+   * Run a whole PIPELINE after the import instead of the standalone titles job:
+   * 'titles' | 'titles_content' | 'full'.
+   *
+   * ⚠ ABSENT MEANS TODAY'S BEHAVIOUR, EXACTLY (Mark, 2026-12-01). The live CMS sends no
+   * `pipeline`, so it must keep getting the standalone titles job and the same response fields
+   * it reads now. The pipeline is opt-in until the CMS asks for it in its own slice.
+   */
+  pipeline?: string;
+  /** Required when the pipeline includes the content stage (prompts.id of the segment tone). */
+  tone_id?: string;
+  /** Passed to the content stage. */
+  quizzes?: boolean;
 };
 
 /** Weeks → months, the agreed conversion (Mark, 2026-12-01). 4.345 = 52/12 weeks per month.
@@ -148,6 +163,30 @@ export function validateImportPayload(payload: ImportPayload): ImportValidationE
             "back (tracks_mode_archived_not_legacy), so an imported curriculum would be stranded there"
           : `test_group must be one of ${IMPORT_GROUPS.join(" | ")} (got ${JSON.stringify(payload.test_group)}); ` +
             `omit it to use the current catalog mode`,
+    });
+  }
+
+  // The pipeline, when named. Absent is TODAY'S BEHAVIOUR and must stay unvalidated-but-fine.
+  if (payload.pipeline !== undefined && !isPipelineName(payload.pipeline)) {
+    errors.push({
+      row: null,
+      field: "pipeline",
+      message:
+        `pipeline must be one of ${Object.keys(PIPELINES).join(" | ")} (got ${JSON.stringify(payload.pipeline)}); ` +
+        `omit it to run the titles job alone, as before`,
+    });
+  }
+  // The content stage cannot run without a tone, and finding that out three minutes into the
+  // titles stage would waste a stage. Refuse here instead.
+  if (
+    isPipelineName(payload.pipeline) &&
+    stagesFor(payload.pipeline).includes("content") &&
+    (typeof payload.tone_id !== "string" || payload.tone_id.trim() === "")
+  ) {
+    errors.push({
+      row: null,
+      field: "tone_id",
+      message: `pipeline '${payload.pipeline}' includes the content stage, which needs tone_id (prompts.id of the segment tone)`,
     });
   }
 

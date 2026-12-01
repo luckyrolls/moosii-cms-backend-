@@ -80,9 +80,22 @@ So: **no new input, no lesson-subset plumbing.** If an explicit gate is ever wan
 `jobs.result` is `jsonb` and the CMS can already read the table. A new table would need an
 additive migration plus its own RLS policy, and would duplicate what a job row already is.
 
-**The catch, and it is the main one in this brief:** `runJob` writes `result` **once, at the
-end** (`:127-131`). So a job in flight shows `running` and nothing else — today a batch is a
-**black box until it finishes**. Two different problems follow:
+**⚠ CORRECTION (2026-12-01, found while building).** The paragraph below said a batch is "a
+black box until it finishes". That is **wrong for the two batches**. `runJob` does write `result`
+only at the end (`:127-131`), but `generateTrackContent` and `generateTrackImages` write their
+OWN progress as units complete — `writeProgress()` at generateTrackContent.ts:413 and
+generateTrackImages.ts:266, called after every unit. So `done` / `failed` / `total` /
+`current_unit` ARE live for those two, and the status endpoint reads them straight from the child
+row. Only `generate_lesson_titles` has no live progress (it is one model call, ~12 s), which is
+why the status payload also derives counts from the track itself. The rest of this section's
+reasoning stands: `ai_generation_log` is still backend-only, so live CALLS and TOKENS still need
+the endpoint.
+
+The original text follows, struck through:
+
+> ~~**The catch, and it is the main one in this brief:** `runJob` writes `result` **once, at the
+> end** (`:127-131`). So a job in flight shows `running` and nothing else — today a batch is a
+> black box until it finishes.~~ Two different problems follow:
 
 - **Between stages** is easy: the parent handler can `UPDATE` its own `result` as each stage
   starts and ends. That is an ordinary write, no migration, and the CMS sees stage transitions by

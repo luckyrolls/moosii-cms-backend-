@@ -2,6 +2,7 @@ import { dummyHandler } from "./handlers/dummy";
 import { generateSubSegmentImageHandler } from "./handlers/generateSubSegmentImage";
 import { generateLessonsHandler } from "./handlers/generateLessons";
 import { generateLessonTitlesHandler } from "./handlers/generateLessonTitles";
+import { trackPipelineHandler } from "./handlers/trackPipeline";
 import { generateSegmentContentHandler } from "./handlers/generateSegmentContent";
 import { regenSegmentContentHandler } from "./handlers/regenSegmentContent";
 import { generateQuizHandler } from "./handlers/generateQuiz";
@@ -33,6 +34,7 @@ const registry: Record<string, JobHandler> = {
   generate_sub_segment_image: generateSubSegmentImageHandler,
   generate_lessons: generateLessonsHandler,
   generate_lesson_titles: generateLessonTitlesHandler,
+  track_pipeline: trackPipelineHandler,
   generate_segment_content: generateSegmentContentHandler,
   regen_segment_content:    regenSegmentContentHandler,
   generate_quiz:            generateQuizHandler,

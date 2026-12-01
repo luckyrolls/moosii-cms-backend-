@@ -7,6 +7,7 @@ import { jobsAuthMiddleware } from "./auth";
 import { corsMiddleware } from "./middleware/cors";
 import { jwtAuthMiddleware } from "./middleware/jwtAuth";
 import jobsRouter from "./routes/jobs";
+import pipelineRouter from "./routes/pipeline";
 import contentImagesRouter from "./routes/images";
 import segmentsRouter from "./routes/segments";
 import subSegmentsRouter from "./routes/subSegments";
@@ -109,6 +110,10 @@ app.use("/demo", demoRouter);
 
 // Job creation — accepts the internal shared secret (server-to-server) OR a
 // CMS admin's Supabase JWT (browser).
+// The pipeline's control surface (status / stop / resume) sits under /jobs, mounted BEFORE
+// jobsRouter so its specific paths are matched before jobsRouter's GET /:id, whatever either
+// router grows later.
+app.use("/jobs", jobsAuthMiddleware, pipelineRouter);
 app.use("/jobs", jobsAuthMiddleware, jobsRouter);
 
 async function start() {

@@ -19,6 +19,7 @@ import {
   type UnitOutcome,
 } from "../../lib/batchReport";
 import { lessonImageCallsForRun } from "../../lib/batchUsage";
+import { isStopRequested } from "../stopFlag";
 
 // ---------------------------------------------------------------------------
 // generate_track_images — FILL-MISSING fan-out over the single-unit image job.
@@ -54,7 +55,7 @@ type Input = {
 export type ImageUnit = { sub_segment_id: string; ref: string; lesson_id: string };
 
 export type BatchResult = {
-  status: "running" | "succeeded" | "completed_with_errors";
+  status: "running" | "succeeded" | "completed_with_errors" | "stopped";
   total: number;
   done: number;
   failed: number;
@@ -76,6 +77,8 @@ export type BatchResult = {
     unattributed_calls: number;
   } | null;
   images_created: number | null;
+  // Migration 136: set only on a stop — how many slots were abandoned.
+  stopped_remaining?: number;
 };
 
 const CONCURRENCY = parseInt(process.env.BATCH_CONCURRENCY ?? "2", 10);
@@ -239,7 +242,9 @@ const realRunUnit: ImageRunUnit = async (unit, correlationId) => {
 // generating images.
 export async function executeTrackImages(
   jobId: string, planned: ImagePlan,
-  runUnit: ImageRunUnit = realRunUnit
+  runUnit: ImageRunUnit = realRunUnit,
+  // Injected for the same reason runUnit is — see executeTrackContent.
+  stopCheck: (jobId: string) => Promise<boolean> = isStopRequested
 ): Promise<BatchResult> {
   const plan = planned.plan;
   const outcomes = new Map<string, UnitOutcome>();
@@ -269,8 +274,17 @@ export async function executeTrackImages(
   await writeProgress();
 
   const queue = [...plan];
+  // STOP (migration 136): between units only. An image unit is two AI calls and a storage
+  // write; abandoning one half-way is how a storage object outlives its content_images row, so
+  // the unit in flight finishes and the queue is dropped.
+  let stopped = false;
   const worker = async () => {
     for (;;) {
+      if (stopped) return;
+      if (await stopCheck(jobId)) {
+        stopped = true;
+        return;
+      }
       const unit = queue.shift();
       if (!unit) return;
       result.current_unit = unit.ref;
@@ -291,7 +305,13 @@ export async function executeTrackImages(
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, plan.length) }, worker));
 
   result.current_unit = null;
-  result.status = result.failed > 0 ? "completed_with_errors" : "succeeded";
+  // A stop is not a failure: the slots never reached were abandoned on purpose.
+  if (stopped) {
+    result.status = "stopped";
+    result.stopped_remaining = queue.length;
+  } else {
+    result.status = result.failed > 0 ? "completed_with_errors" : "succeeded";
+  }
 
   // SLICE A2 — the cost, from content_images.job_id + ai_generation_log.correlation_id. Per
   // lesson this reports CALLS, not tokens: the prompt-writer half of each slot logs no entity

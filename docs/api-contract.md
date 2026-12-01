@@ -725,6 +725,144 @@ lesson is the entity).
 
 ---
 
+### 2a-pipe. The track pipeline — DELIVERED (migration 136)
+
+Runs **titles → content → images** for one track, in order, automatically. Each stage is the
+**existing job**, run through the existing handler; the pipeline owns only the decisions between
+them.
+
+```
+POST /jobs   { type: "track_pipeline",
+               input: { track_id, pipeline?, stages?, tone_id?, quizzes?,
+                        only_editorially_approved?, estimate? } }
+→ 202 { job_id }
+```
+
+| `pipeline` | stages |
+|---|---|
+| `titles` | titles |
+| `titles_content` | titles → content |
+| `full` (default) | titles → content → images |
+
+`stages` is set by a **resume** to start part-way; absent, the whole pipeline runs. `tone_id` is
+**required** when the content stage is included and is refused up front — discovering it three
+minutes into the titles stage would waste a stage.
+
+**How it runs the stages.** Per stage: `createJob` of the existing type → `await runJob(child)` →
+**read the child row back**. Two facts about `runJob` shape this: it **never throws** (it catches
+and writes `failed`), so an outcome must be read rather than caught; and it sets `running`
+itself. Because each stage is a real `jobs` row it keeps its own result, its own heartbeat (135)
+and its own stop flag (136) — so a stage can be inspected, stopped or re-run on its own, and no
+batch logic is reimplemented.
+
+**THE THREE RULES** (`src/jobs/pipelineStages.ts`, pure and unit-tested):
+
+| stage | rule | why |
+|---|---|---|
+| **titles** | must FULLY succeed, else stop | a lesson with no title and no description gives the content batch the words "Midline Breakthrough" and nothing else (`contentContext.ts`), so continuing produces confidently wrong content for exactly the lessons that failed. **Nothing to title is not a failure** — a re-run after a good pass titles zero |
+| **content** | **total** failure stops; **partial** failure continues | one segment's model call failing is ordinary and the lessons that worked deserve their images. Zero successes is systemic — a bad tone, a dead provider — and an image batch over nothing would hide it |
+| **images** | best effort, and last | nothing follows it, and the batch already skips lessons with no cards, so a failure costs no downstream work |
+
+A child that ended `stopped` stops the pipeline at that stage, whatever the stage's own rule. An
+**unexpected** child status is treated as a failure rather than advanced past.
+
+The parent writes `result.stages` as each stage starts and ends, so one row answers "where is
+it". `jobs.result` carries `{ track_id, track_name, pipeline, state, stages[], stopped_before }`.
+
+---
+
+**`GET /jobs/:id/pipeline`** — the live status payload the CMS polls. `400 not_a_pipeline` for a
+job of another type; `404 not_found` otherwise.
+
+It exists because of one thing the CMS cannot compute: live **calls and tokens** come from
+`ai_generation_log`, which is RLS-on with **no policy** — backend-only, and must stay so (it
+holds full prompts and responses). Everything else it assembles from rows the CMS could read:
+
+- the parent's `result.stages` — stage states, reasons, child ids
+- each **child's live `result`** — both batches write progress as units complete
+  (`writeProgress`), so `done` / `failed` / `total` / `current_unit` are current, not final
+- **`track_now`** — counts derived from the track itself (lessons, titled, segments, segments
+  with content, cards with an image), independent of what any job reported. A child's result can
+  be stale if its process was killed; these cannot be
+- `calls` and `tokens` per stage, summed from `ai_generation_log` by `correlation_id` (= the
+  child job's id, the convention every handler follows)
+- `estimate` — whatever the import recorded, so "so far vs estimate" is one subtraction; `null`
+  on a pipeline started another way, never a guess
+- `resume_from` — the stage a resume would start at
+
+---
+
+**`POST /jobs/:id/stop`** — requests a stop on the pipeline **and on its running child**. Both,
+because the parent only checks between stages: a batch three minutes into its units would
+otherwise run to completion before the parent noticed.
+
+```
+→ 200 { ok, job_id, stop_requested_at, already_requested, child_stopped: { job_id, stage, already } | null }
+→ 409 not_running   // the job is already finished
+```
+
+**A stop finishes the UNIT IN FLIGHT and then ends.** Killing a unit mid-way is how a segment
+ends up with half its cards or a storage object outlives its `content_images` row, and a unit is
+seconds, so waiting for it costs nothing worth having. The stage then ends **`stopped`** with its
+partial results intact and `stopped_remaining` saying how much was abandoned. Stopping is
+**idempotent** — the first request wins, so `stop_requested_at` stays true.
+
+**⚠ `'stopped'` IS A NEW JOB STATUS** (migration 136 widened `jobs_status_check` from four values
+to five). A stopped run is not a failure: the units it never reached are not errors, they were
+abandoned on purpose. Anything that branches on `jobs.status` must know the fifth value.
+
+---
+
+**`POST /jobs/:id/resume`** — starts a **NEW** `track_pipeline` from the first stage that did not
+succeed.
+
+```
+→ 200 { ok, resumed_from, pipeline_job_id, stages: [...] }
+→ 409 still_running | nothing_to_resume
+```
+
+A new job rather than reviving the old one: the stopped run is the record of what happened. It is
+cheap because **every stage is already resume-shaped** — titles scope out already-titled lessons,
+content runs `fill_missing`, images skip approved slots — so re-running a stage that partly
+succeeded costs only the work that is actually missing.
+
+---
+
+### `pipeline` on POST /tracks/import
+
+```
+POST /tracks/import { …, pipeline?: "titles" | "titles_content" | "full", tone_id?, quizzes? }
+→ 200 { …, titles_job_id, titles_job_skipped, pipeline, pipeline_job_id }
+```
+
+**⚠ ABSENT MEANS TODAY'S BEHAVIOUR, EXACTLY.** The live CMS sends no `pipeline` and keeps getting
+the standalone titles job and the same `titles_job_id` it reads now. The pipeline is **opt-in**
+until the CMS asks for it in its own slice (Mark, 2026-12-01).
+
+| sent | what runs | `titles_job_skipped` |
+|---|---|---|
+| no `pipeline` | the standalone titles job, as before | `null` (or `disabled` / `nothing_created` / `enqueue_failed`) |
+| `pipeline` | the whole pipeline — **which runs the titles stage**, so the standalone job would be a duplicate | **`ran_in_pipeline`** |
+
+`400 invalid_import` for an unknown `pipeline`, and for a `pipeline` that includes content with
+no `tone_id`.
+
+**The dry run estimates the WHOLE pipeline** (`estimate`, plus `would_run_pipeline`), from the
+same measured basis the batch previews use — `ai_generation_log` averages over a stated window,
+plus the live cards-per-segment multiplier. **Calls and tokens, never money:** there is no rate
+card in this repo and a hard-coded price goes stale silently.
+
+**⚠ THE IMAGE FIGURE IS AN ESTIMATE AND SAYS SO** (`image_units_are_estimated: true`). Image slots
+are cards, and the cards do not exist until the content stage has run — how many a segment gets
+is the model's decision. So it is lessons × the measured average. Reporting it as a count would
+give the CMS a progress denominator that is fiction. With no measured average it is `0`, still
+labelled an estimate.
+
+The titles stage is **one call for the whole track**, so it is added on top of the per-unit
+estimate rather than being a unit kind of its own.
+
+---
+
 ### 2b. Generate segment content — DELIVERED
 
 **⚠ Also refused with `409 segment_has_approved_images`** when any card in the segment holds an

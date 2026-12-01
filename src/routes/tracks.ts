@@ -11,6 +11,8 @@ import {
   type ImportPayload,
   type NameClashCandidate,
 } from "../lib/trackImport";
+import { isPipelineName, stagesFor, pipelineUnitCounts } from "../jobs/pipelineStages";
+import { loadEstimateBasis, estimateFor } from "../lib/batchEstimate";
 import {
   createLessonStubs,
   resolveTopicId,
@@ -203,6 +205,45 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
 
   const plan = planImport(payload.lessons, existing);
 
+  // THE WHOLE-PIPELINE ESTIMATE. Computed for a named pipeline only, and from the same measured
+  // basis the batch previews use (`loadEstimateBasis` — averages from ai_generation_log over a
+  // stated window, plus the live cards-per-segment multiplier). Calls and tokens, never money:
+  // there is no rate card in this repo and a hard-coded price goes stale silently.
+  //
+  // ⚠ THE IMAGE FIGURE IS AN ESTIMATE AND SAYS SO. Image slots are cards, and the cards do not
+  // exist until the content stage runs — how many a segment gets is the model's decision. So it
+  // is lessons x the measured average, labelled `image_is_estimated`, because reporting it as a
+  // count would give the CMS a progress denominator that is fiction.
+  const wantPipelineName = isPipelineName(payload.pipeline) ? payload.pipeline : null;
+  let pipelineEstimate: Record<string, unknown> | null = null;
+  if (wantPipelineName && plan.create.length > 0) {
+    try {
+      const basis = await loadEstimateBasis();
+      const counts = pipelineUnitCounts({
+        stages: stagesFor(wantPipelineName),
+        lessons: plan.create.length,
+        quizzes: payload.quizzes === true,
+        cardsPerSegmentAvg: basis.cards_per_segment?.avg ?? null,
+      });
+      const est = estimateFor({ content: counts.content, quiz: counts.quiz, image: counts.image }, basis);
+      pipelineEstimate = {
+        pipeline: wantPipelineName,
+        stages: stagesFor(wantPipelineName),
+        units: counts,
+        // The titles stage is ONE call for the whole track, so it is added on top of the
+        // per-unit estimate rather than being a unit kind of its own.
+        ai_calls: est.ai_calls + counts.titles_calls,
+        tokens_total: est.tokens_total,
+        image_units_are_estimated: true,
+        cards_per_segment: basis.cards_per_segment,
+        basis: { window_days: basis.window_days, window_from: basis.window_from, notes: basis.notes },
+      };
+    } catch (e) {
+      // An estimate is informational: never fail an import because history could not be read.
+      console.warn(`[tracks/import] could not build the pipeline estimate: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   // 5. DRY RUN — the same validation, the same plan, nothing written.
   //
   // For a CREATE it also predicts whether the new track will arrive HIDDEN. The BEFORE INSERT
@@ -234,6 +275,8 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       titles_job_id: null,
       titles_job_skipped: "dry_run",
       would_generate_titles: generateTitles,
+      would_run_pipeline: wantPipelineName,
+      estimate: pipelineEstimate,
       would_create: plan.create.length,
       already_exists: plan.exists.length,
       lessons: plan.create.map((r) => ({
@@ -351,11 +394,38 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   let titlesJobId: string | null = null;
   let titlesSkipped: string | null = null;
   let titlesError: string | null = null;
+  let pipelineJobId: string | null = null;
 
-  if (!generateTitles) {
-    titlesSkipped = "disabled";
-  } else if (result.created === 0) {
+  // WHICH JOB, and the compatibility rule that decides it:
+  //   `pipeline` named  -> the whole pipeline (it RUNS the titles stage, so the standalone
+  //                        titles job would be a duplicate)
+  //   `pipeline` absent -> exactly today's behaviour, the standalone titles job
+  // The live CMS sends no `pipeline` and must keep reading `titles_job_id`, so this is additive
+  // rather than a replacement (Mark, 2026-12-01).
+  const wantPipeline = wantPipelineName;
+
+  if (result.created === 0) {
     titlesSkipped = "nothing_created";
+  } else if (wantPipeline) {
+    try {
+      pipelineJobId = await createAndStartJob("track_pipeline", {
+        track_id: resolvedTrackId,
+        pipeline: wantPipeline,
+        ...(payload.tone_id && { tone_id: payload.tone_id }),
+        ...(payload.quizzes !== undefined && { quizzes: payload.quizzes }),
+        // Carried so GET /jobs/:id/pipeline can show "so far vs estimate" without recomputing.
+        ...(pipelineEstimate && { estimate: pipelineEstimate }),
+      });
+      titlesSkipped = "ran_in_pipeline";
+    } catch (e) {
+      titlesSkipped = "enqueue_failed";
+      titlesError = e instanceof Error ? e.message : String(e);
+      console.error(
+        `[tracks/import] lessons imported into ${resolvedTrackId} but track_pipeline could not be enqueued: ${titlesError}`
+      );
+    }
+  } else if (!generateTitles) {
+    titlesSkipped = "disabled";
   } else {
     try {
       titlesJobId = await createAndStartJob("generate_lesson_titles", { track_id: resolvedTrackId });
@@ -390,6 +460,10 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
     titles_job_id: titlesJobId,
     titles_job_skipped: titlesSkipped,
     ...(titlesError && { titles_job_error: titlesError }),
+    // Null unless `pipeline` was named. The titles job and the pipeline are mutually exclusive:
+    // when a pipeline runs, titles_job_skipped is 'ran_in_pipeline'.
+    pipeline: wantPipeline,
+    pipeline_job_id: pipelineJobId,
   });
 });
 
