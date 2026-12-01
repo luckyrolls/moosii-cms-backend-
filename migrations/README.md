@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 135 · Moosii 134** (main);
+(Current APPLIED high-water, per project from 069: **financial 135 · Moosii 135** (main);
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1485,7 +1485,7 @@ Main track:
   **UNDO:** `DROP INDEX IF EXISTS public.lessons_track_internal_name_active_uq;` (no rows written)
 
 - **135 — `jobs.heartbeat_at` + `jobs.instance_id`** —
-  **APPLIED financial (2026-12-01) · PENDING Moosii.**
+  **APPLIED financial (2026-12-01) · APPLIED Moosii (2026-12-01).**
   BOTH PROJECTS, schema only, no rows, **ADDITIVE** (two nullable columns with no default, no
   backfill, plus one partial index).
   **WHY.** The only cleanup was `reapStaleJobs`: fail `running` jobs older than 10 minutes, ONCE
@@ -1514,10 +1514,16 @@ Main track:
   inside a sub-transaction that always rolls back. Post-apply read-only: both columns
   `is_nullable = YES` with no default, index `indisvalid = t` and partial on running, and of 247
   existing jobs **0** carry a heartbeat or an instance (nothing backfilled); 0 still `running`.
-  ⚠ **CODE DEPENDENCY: the code WRITES these columns**, so it must not be deployed before this is
-  applied on Moosii. There is also a temporary `(supabase as any)` bridge in `src/jobs/runner.ts`
-  (`db135`) because `database.types.ts` predates the columns — drop it with `npm run gen:types`
-  once Moosii has them (the generator reads Moosii).
+  Moosii 2026-12-01: apply OK — same output, `both column names free` → `ALTER TABLE` →
+  `CREATE INDEX` → `135 VERIFY ok`. Post-apply read-only: both columns nullable with no default,
+  index `indisvalid = t` and partial on running, and of **674** existing jobs **0** carry a
+  heartbeat or an instance; 0 still `running`; no probe row survived.
+  ⚠ **CODE DEPENDENCY: the code WRITES these columns**, so it was not deployed until both applies
+  were done. `database.types.ts` was regenerated from Moosii in the same pass and the temporary
+  `(supabase as any)` bridge in `src/jobs/runner.ts` (`db135`) is GONE — the runner is fully typed
+  again. That regeneration also picked up three things earlier migrations had left untyped:
+  `repair_130_snapshot` (130), `create_questionnaire_atom` (132/133) and `seg_status_derived`
+  (129/131). 39 insertions, no deletions, no CLI drift (supabase 3.1.0 as pinned).
   **UNDO:** `DROP INDEX IF EXISTS public.idx_jobs_running_heartbeat;` then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS heartbeat_at, DROP COLUMN IF EXISTS instance_id;`
   and revert the runner to the startup-only reaper. No rows written.

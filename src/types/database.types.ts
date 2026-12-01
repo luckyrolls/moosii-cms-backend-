@@ -2197,8 +2197,10 @@ export type Database = {
           created_at: string;
           error: Json | null;
           finished_at: string | null;
+          heartbeat_at: string | null;
           id: string;
           input: NonNullable<Json>;
+          instance_id: string | null;
           result: Json | null;
           started_at: string | null;
           status: string;
@@ -2209,8 +2211,10 @@ export type Database = {
           created_at?: string;
           error?: Json | null;
           finished_at?: string | null;
+          heartbeat_at?: string | null;
           id?: string;
           input?: NonNullable<Json>;
+          instance_id?: string | null;
           result?: Json | null;
           started_at?: string | null;
           status?: string;
@@ -2220,8 +2224,10 @@ export type Database = {
           created_at?: string;
           error?: Json | null;
           finished_at?: string | null;
+          heartbeat_at?: string | null;
           id?: string;
           input?: NonNullable<Json>;
+          instance_id?: string | null;
           result?: Json | null;
           started_at?: string | null;
           status?: string;
@@ -4070,6 +4076,37 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      repair_130_snapshot: {
+        Row: {
+          approved_by_before: string | null;
+          entity_id: string;
+          is_published_before: boolean | null;
+          kind: string;
+          published_by_before: string | null;
+          seg_status_before: string | null;
+          taken_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          approved_by_before?: string | null;
+          entity_id: string;
+          is_published_before?: boolean | null;
+          kind: string;
+          published_by_before?: string | null;
+          seg_status_before?: string | null;
+          taken_at?: string;
+        };
+        Update: {
+          approved_by_before?: string | null;
+          entity_id?: string;
+          is_published_before?: boolean | null;
+          kind?: string;
+          published_by_before?: string | null;
+          seg_status_before?: string | null;
+          taken_at?: string;
+        };
+        Relationships: [];
       };
       replies: {
         Row: {
@@ -7740,6 +7777,7 @@ export type Database = {
           lesson_name: string;
         }[];
       };
+      create_questionnaire_atom: { Args: { p_payload: Json }; Returns: Json };
       current_catalog_mode: { Args: Record<PropertyKey, never>; Returns: string };
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
       is_super_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
@@ -7758,6 +7796,7 @@ export type Database = {
         Returns: Json;
       };
       resolve_activity_followups: { Args: { p_user: string }; Returns: Json };
+      seg_status_derived: { Args: { p_seg_id: string }; Returns: string };
       set_card_review_state: {
         Args: {
           p_actor: string;

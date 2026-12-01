@@ -28,13 +28,6 @@ import {
 // ---------------------------------------------------------------------------
 export const INSTANCE_ID = randomUUID();
 
-// TEMPORARY BRIDGE — drop this with `npm run gen:types` once migration 135 is applied on
-// MOOSII (the generator reads Moosii). `database.types.ts` predates jobs.heartbeat_at and
-// jobs.instance_id, so a typed select on them is a compile error. Scoped to the two reads/writes
-// that touch the new columns, not the whole module, so everything else keeps its types.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db135 = supabase as any;
-
 // Insert a queued job row and return its id — does NOT start execution.
 // Used by batch endpoints that want to collect all IDs before running.
 export async function createJob(
@@ -136,7 +129,7 @@ const inFlight = new Set<string>();
 
 export async function runJob(jobId: string): Promise<void> {
   const startedAt = new Date().toISOString();
-  await db135
+  await supabase
     .from("jobs")
     .update({
       status: "running",
@@ -145,7 +138,7 @@ export async function runJob(jobId: string): Promise<void> {
       // heartbeat is exactly the incoherent state the sweep refuses to judge.
       heartbeat_at: startedAt,
       instance_id: INSTANCE_ID,
-    } as never)
+    })
     .eq("id", jobId);
 
   const { data: job, error: fetchError } = await supabase
@@ -163,11 +156,11 @@ export async function runJob(jobId: string): Promise<void> {
   // process open, and cleared in `finally` so it cannot outlive the job.
   inFlight.add(jobId);
   const heartbeat = setInterval(() => {
-    void db135
+    void supabase
       .from("jobs")
       .update({ heartbeat_at: new Date().toISOString() })
       .eq("id", jobId)
-      .then(({ error }: { error: { message: string } | null }) => {
+      .then(({ error }) => {
         if (error) console.warn(`[heartbeat] job ${jobId}: ${error.message}`);
       });
   }, HEARTBEAT_INTERVAL_MS);
@@ -239,7 +232,7 @@ async function finishJob(
 // overwrites a real result. That is the right direction to be wrong in.
 // ---------------------------------------------------------------------------
 export async function sweepOrphanedJobs(now: Date = new Date()): Promise<number> {
-  const { data, error } = await db135
+  const { data, error } = await supabase
     .from("jobs")
     .select("id, status, heartbeat_at, started_at, instance_id")
     .eq("status", "running");
