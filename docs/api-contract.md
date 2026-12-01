@@ -693,11 +693,25 @@ description onto its segment at creation, and the content prompt reads the **seg
 segment name differs from the lesson title, so leaving the old Short Title there would put a
 spurious "Lesson part: Midline Breakthrough" into every card prompt for that lesson.
 
+**⚠ THE REPLY IS KEYED BY A SHORT ID, NOT BY THE NAME (fixed 2026-12-01, migration 0012).**
+The first version printed each lesson as `- <internal_name> (from N months)` and asked the model
+to echo the name back as the key. A real run **failed all 3 attempts** because the model returned
+`"Reflexive Movements (primitive reflexes) (from 0 months)"` — it had copied the age label into
+the key, and nothing in that line said where the name ended. An earlier run on the same sheet
+had succeeded, so the fault was intermittent.
+
+The user message now carries a JSON list of `{ id, internal_name, age_months }` — the name and
+the age are separate fields, so there is no adjacency to copy — and the ids are `L1..Ln` in
+priority order. The schema returns `{ id, lesson_name, description }`, and the handler maps ids
+back to lessons by construction.
+
 **Validation** (`src/lib/lessonTitles.ts`, pure and unit-tested) reuses the house retry
-(`MAX_GEN_ATTEMPTS = 3`): one entry per requested `internal_name` — **echoed back verbatim**, so
-titles match by identity and not by array position — no extras, none missing, none twice; title
-8–90 chars and description 40–400; a title that merely repeats the Short Title is refused (the
-step would have done nothing); and **no two titles alike within the track**.
+(`MAX_GEN_ATTEMPTS = 3`): one entry per requested **id** — no unknown ids, none missing, none
+twice; title 8–90 chars and description 40–400; a title that merely repeats that lesson's
+shorthand is refused (the step would have done nothing); and **no two titles alike within the
+track**. An id that is not in the requested set is **REFUSED, never fuzzy-matched**, even when
+it is the lesson's exact shorthand: a title silently written onto the wrong lesson is far worse
+than a failed job, and a failure is loud and re-runnable.
 
 **Writes are per lesson and deliberately NOT one transaction:** a failure part-way leaves the
 earlier lessons correctly titled rather than rolling good work back, and a re-run picks up

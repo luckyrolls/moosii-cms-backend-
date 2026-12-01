@@ -3,7 +3,12 @@ import { supabase } from "../../supabase";
 import { getLLMClient } from "../../llm";
 import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import { loadPromptBanInstruction } from "../../lib/voiceLint";
-import { validateTitlesAtom, type TitlesGenAtom } from "../../lib/lessonTitles";
+import {
+  validateTitlesAtom,
+  type TitlesGenAtom,
+  type TitlesRequest,
+  type TitlesSummary,
+} from "../../lib/lessonTitles";
 import type { Job } from "../registry";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -155,29 +160,43 @@ export async function generateLessonTitlesHandler(job: Job): Promise<unknown> {
   const promptRow = await loadTitlesPromptRow();
   const avoid = await loadPromptBanInstruction();
 
-  const lessonLines = scope
-    .map(
-      (l) =>
-        `  - ${l.internal_name}` +
-        (l.min_child_age !== null ? ` (from ${l.min_child_age} months)` : "")
-    )
-    .join("\n");
+  // ⚠ EACH LESSON GETS A SHORT ID, AND THE NAME AND AGE ARE SEPARATE FIELDS (fixed 2026-12-01).
+  // The first version printed `- <name> (from N months)` on one line and asked the model to
+  // echo the name back as the key. A real run failed 3/3 attempts because the model echoed the
+  // WHOLE LINE, age label included — nothing in that line said where the name ended. A JSON
+  // object per lesson removes the adjacency entirely, and the key is now a token (L1..Ln, in
+  // priority order) that the model has no reason to embellish.
+  const requested: TitlesRequest[] = scope.map((l, i) => ({
+    id: `L${i + 1}`,
+    internal_name: l.internal_name,
+  }));
+  const lessonJson = JSON.stringify(
+    scope.map((l, i) => ({
+      id: `L${i + 1}`,
+      internal_name: l.internal_name,
+      age_months: l.min_child_age,
+    })),
+    null,
+    2
+  );
 
   const userPrompt =
     `Track: "${track.track_name}"\n` +
     (track.description?.trim() ? `Track description: ${track.description.trim()}\n` : "") +
     `\nThese ${scope.length} lessons need a parent-facing title and a description. They are in ` +
-    `teaching order. The name shown is the curriculum's internal shorthand — echo it back as ` +
-    `internal_name, unchanged, so each title can be matched to its lesson:\n${lessonLines}\n` +
+    `teaching order.\n\n` +
+    "Key your reply by `id`. `internal_name` is the curriculum's internal shorthand — a parent " +
+    "must never see it, and it is NOT the title. `age_months` is when the lesson first appears; " +
+    "it is context only and must never appear in the id or in the title.\n\n" +
+    `${lessonJson}\n` +
     (avoid ? `\nAvoid: ${avoid}\n` : "") +
-    `\nTitle all ${scope.length}, as a set.`;
+    `\nReturn one entry per id — all ${scope.length}, as a set.`;
 
   const client = getLLMClient(provider);
-  const requested = scope.map((l) => l.internal_name);
   const llmStart = Date.now();
 
   let lastErr: Error | null = null;
-  let written: { byInternalName: Map<string, { lesson_name: string; description: string }> } | null = null;
+  let written: TitlesSummary | null = null;
   let model = "";
   let raw: unknown = null;
   let attempts = 0;
@@ -233,8 +252,10 @@ export async function generateLessonTitlesHandler(job: Job): Promise<unknown> {
   const titled: Array<{ lesson_id: string; internal_name: string; lesson_name: string }> = [];
   const failures: Array<{ internal_name: string; error: string }> = [];
 
-  for (const lesson of scope) {
-    const spec = written.byInternalName.get(lesson.internal_name)!;
+  // Map ids back to lessons by construction: requested[i] was built from scope[i], so the id
+  // is this call's handle for that lesson and nothing else is consulted.
+  for (const [i, lesson] of scope.entries()) {
+    const spec = written.byId.get(requested[i]!.id)!;
     try {
       const { error: lErr } = await db
         .from("lessons")

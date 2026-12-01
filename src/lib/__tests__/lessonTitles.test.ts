@@ -1,97 +1,143 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateTitlesAtom, type TitlesGenAtom } from "../lessonTitles";
+import { validateTitlesAtom, type TitlesGenAtom, type TitlesRequest } from "../lessonTitles";
 
-const REQUESTED = ["Tummy Time Basics", "Midline Breakthrough", "Foot Exploration"];
+// The shape the handler builds: L1..Ln in priority order, each carrying its shorthand.
+const REQUESTED: TitlesRequest[] = [
+  { id: "L1", internal_name: "Reflexive Movements (primitive reflexes)" },
+  { id: "L2", internal_name: "Midline Breakthrough" },
+  { id: "L3", internal_name: "Foot Exploration" },
+];
 
-const good = (over: Partial<Record<string, { lesson_name: string; description: string }>> = {}): TitlesGenAtom => ({
-  lessons: REQUESTED.map((internal_name) => ({
-    internal_name,
-    lesson_name: over[internal_name]?.lesson_name ?? `Helping your baby with ${internal_name.toLowerCase()}`,
-    description:
-      over[internal_name]?.description ??
-      "What you will notice in your baby this month, and a few simple things you can try during everyday play.",
+const DESC = "What you will notice in your baby this month, and a few simple things you can try during everyday play.";
+
+const good = (over: Record<string, { lesson_name?: string; description?: string }> = {}): TitlesGenAtom => ({
+  lessons: REQUESTED.map((r) => ({
+    id: r.id,
+    lesson_name: over[r.id]?.lesson_name ?? `Helping your baby with ${r.internal_name.toLowerCase()}`.slice(0, 80),
+    description: over[r.id]?.description ?? DESC,
   })),
 });
 
-test("a complete reply validates and maps every lesson by its shorthand", () => {
+test("a complete reply validates and maps by id", () => {
   const s = validateTitlesAtom(good(), REQUESTED);
   assert.equal(s.count, 3);
-  assert.deepEqual([...s.byInternalName.keys()].sort(), [...REQUESTED].sort());
-  assert.match(s.byInternalName.get("Foot Exploration")!.lesson_name, /foot exploration/i);
+  assert.deepEqual([...s.byId.keys()], ["L1", "L2", "L3"]);
+  assert.match(s.byId.get("L3")!.lesson_name, /foot exploration/i);
 });
 
-test("the shorthand is trimmed when matched", () => {
+test("the id is trimmed when matched", () => {
   const atom = good();
-  atom.lessons[0]!.internal_name = "  Tummy Time Basics  ";
+  atom.lessons[0]!.id = "  L1  ";
   assert.equal(validateTitlesAtom(atom, REQUESTED).count, 3);
 });
 
-test("a missing lesson is refused, naming it — all of them must be titled in one pass", () => {
+// --- THE REGRESSION: a name-shaped key -------------------------------------------------
+
+test("a NAME used as the key is refused, and the message says to key by id", () => {
+  // The exact 2026-12-01 failure: the model echoed the whole input line, age label included.
+  const atom = good();
+  atom.lessons[0]!.id = "Reflexive Movements (primitive reflexes) (from 0 months)";
+  assert.throws(
+    () => validateTitlesAtom(atom, REQUESTED),
+    /is not one of the 3 ids asked about \(L1, L2, L3\) — key the reply by id, not by name/
+  );
+});
+
+test("even the EXACT shorthand is refused as a key — no fuzzy matching", () => {
+  // A title silently written onto the wrong lesson is worse than a failed job, so a key that
+  // "obviously means L2" is still refused.
+  const atom = good();
+  atom.lessons[1]!.id = "Midline Breakthrough";
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /is not one of the 3 ids/);
+});
+
+test("an unknown id is refused", () => {
+  const atom = good();
+  atom.lessons[2]!.id = "L9";
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /"L9" is not one of the 3 ids/);
+});
+
+test("an extra entry with an unknown id is refused", () => {
+  const atom = good();
+  atom.lessons.push({ id: "L4", lesson_name: "A plausible looking title here", description: DESC });
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /"L4" is not one of the 3 ids/);
+});
+
+test("a duplicate id is refused", () => {
+  const atom = good();
+  atom.lessons.push({ id: "L1", lesson_name: "A different title for the same lesson", description: DESC });
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /id "L1" appears twice/);
+});
+
+test("a missing id is refused, naming the ids that came back empty", () => {
   const atom = good();
   atom.lessons.pop();
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /Foot Exploration.*no title|no title.*Foot Exploration/s);
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /came back with no title: L3/);
 });
 
-test("an invented lesson is refused", () => {
-  const atom = good();
-  atom.lessons.push({
-    internal_name: "Something Michelle never wrote",
-    lesson_name: "A plausible looking title",
-    description: "A description long enough to pass the length check without any trouble at all.",
-  });
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /was not one of the 3 lessons asked about/);
+test("a blank or absent id is refused before anything else", () => {
+  for (const bad of ["", "   ", undefined, 1 as never]) {
+    const atom = good();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    atom.lessons[1]!.id = bad as any;
+    assert.throws(() => validateTitlesAtom(atom, REQUESTED), /id is missing/, JSON.stringify(bad));
+  }
 });
 
-test("the same lesson twice is refused", () => {
-  const atom = good();
-  atom.lessons.push({ ...atom.lessons[0]!, lesson_name: "A different title for the same lesson" });
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /appears twice/);
+// --- the round trip ---------------------------------------------------------------------
+
+test("ids round-trip: every requested lesson gets exactly its own title back", () => {
+  const atom: TitlesGenAtom = {
+    lessons: [
+      { id: "L3", lesson_name: "Discovering their own feet", description: DESC },
+      { id: "L1", lesson_name: "The reflexes your newborn is born with", description: DESC },
+      { id: "L2", lesson_name: "Reaching across the middle", description: DESC },
+    ],
+  };
+  // Deliberately OUT OF ORDER: the mapping is by id, so order must not matter.
+  const s = validateTitlesAtom(atom, REQUESTED);
+  assert.equal(s.byId.get("L1")!.lesson_name, "The reflexes your newborn is born with");
+  assert.equal(s.byId.get("L2")!.lesson_name, "Reaching across the middle");
+  assert.equal(s.byId.get("L3")!.lesson_name, "Discovering their own feet");
+  // …and the handler's own mapping, reproduced: requested[i] belongs to scope[i].
+  assert.deepEqual(
+    REQUESTED.map((r) => s.byId.get(r.id)!.lesson_name),
+    ["The reflexes your newborn is born with", "Reaching across the middle", "Discovering their own feet"]
+  );
 });
 
-test("a title that just repeats the shorthand is refused — the step would have done nothing", () => {
-  const atom = good({ "Midline Breakthrough": { lesson_name: "Midline Breakthrough", description: "A perfectly adequate description of what this lesson covers for you." } });
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /just repeats the Short Title/);
+// --- the rules that survived the re-keying ----------------------------------------------
+
+test("a title that just repeats THAT lesson's shorthand is refused", () => {
+  const atom = good({ L2: { lesson_name: "Midline Breakthrough" } });
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /just repeats the shorthand "Midline Breakthrough"/);
 });
 
 test("the repeat check ignores case", () => {
-  const atom = good({ "Foot Exploration": { lesson_name: "foot exploration", description: "A perfectly adequate description of what this lesson covers for you." } });
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /just repeats the Short Title/);
+  const atom = good({ L3: { lesson_name: "foot exploration" } });
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /just repeats the shorthand/);
 });
 
-test("two lessons with the same title are refused — that is the point of one call per track", () => {
-  const same = { lesson_name: "Helping your baby move more freely", description: "A perfectly adequate description of what this lesson covers for you." };
-  const atom = good({ "Tummy Time Basics": same, "Foot Exploration": same });
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /titles must be distinct/);
+test("two lessons with the same title are refused, naming the id it clashes with", () => {
+  const same = { lesson_name: "Helping your baby move more freely" };
+  const atom = good({ L1: same, L3: same });
+  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /is also the title for L1 — titles must be distinct/);
 });
 
-test("titles and descriptions outside sane lengths are refused", () => {
-  assert.throws(
-    () => validateTitlesAtom(good({ "Tummy Time Basics": { lesson_name: "Tiny", description: "A perfectly adequate description of what this lesson covers for you." } }), REQUESTED),
-    /lesson_name must be 8-90 characters/
-  );
-  assert.throws(
-    () => validateTitlesAtom(good({ "Tummy Time Basics": { lesson_name: "A".repeat(91), description: "A perfectly adequate description of what this lesson covers for you." } }), REQUESTED),
-    /lesson_name must be 8-90 characters/
-  );
-  assert.throws(
-    () => validateTitlesAtom(good({ "Tummy Time Basics": { lesson_name: "A reasonable title here", description: "Too short." } }), REQUESTED),
-    /description must be 40-400 characters/
-  );
-  assert.throws(
-    () => validateTitlesAtom(good({ "Tummy Time Basics": { lesson_name: "A reasonable title here", description: "x".repeat(401) } }), REQUESTED),
-    /description must be 40-400 characters/
-  );
+test("titles and descriptions outside sane lengths are refused, naming the id", () => {
+  assert.throws(() => validateTitlesAtom(good({ L1: { lesson_name: "Tiny" } }), REQUESTED),
+    /\(L1\): lesson_name must be 8-90 characters/);
+  assert.throws(() => validateTitlesAtom(good({ L1: { lesson_name: "A".repeat(91) } }), REQUESTED),
+    /lesson_name must be 8-90 characters/);
+  assert.throws(() => validateTitlesAtom(good({ L2: { description: "Too short." } }), REQUESTED),
+    /\(L2\): description must be 40-400 characters/);
+  assert.throws(() => validateTitlesAtom(good({ L2: { description: "x".repeat(401) } }), REQUESTED),
+    /description must be 40-400 characters/);
 });
 
 test("a malformed atom is refused rather than throwing a type error", () => {
   for (const bad of [null, undefined, {}, { lessons: "nope" }, { lessons: {} }]) {
     assert.throws(() => validateTitlesAtom(bad as never, REQUESTED), /atom\.lessons must be an array/);
   }
-});
-
-test("a blank shorthand is refused before it can match anything", () => {
-  const atom = good();
-  atom.lessons[1]!.internal_name = "   ";
-  assert.throws(() => validateTitlesAtom(atom, REQUESTED), /internal_name is missing/);
 });
