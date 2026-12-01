@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   monthsFromWeeks,
   nameClash,
-  IMPORT_TEST_GROUP,
+  isImportGroup,
+  IMPORT_GROUPS,
   validateImportPayload,
   planImport,
   IMPORT_MAX_CHILD_AGE,
@@ -257,6 +258,64 @@ test("a null mode_archived is treated as not-mode-archived", () => {
   assert.equal(nameClash([{ ...LIVE, mode_archived: null }])!.reason, "live");
 });
 
-test("the import's target group is mem, in one place", () => {
-  assert.equal(IMPORT_TEST_GROUP, "mem");
+// --- the target group -------------------------------------------------------------------
+
+test("the importable groups are live / mem / mdm — never legacy", () => {
+  assert.deepEqual([...IMPORT_GROUPS], ["live", "mem", "mdm"]);
+  assert.equal(isImportGroup("live"), true);
+  assert.equal(isImportGroup("mem"), true);
+  assert.equal(isImportGroup("mdm"), true);
+  assert.equal(isImportGroup("legacy"), false);
+  for (const bad of ["", "LIVE", "Live", null, undefined, 1, {}]) {
+    assert.equal(isImportGroup(bad), false, JSON.stringify(bad));
+  }
+});
+
+test("an omitted test_group is fine — the route falls back to the current mode", () => {
+  assert.deepEqual(validateImportPayload(OK), []);
+  assert.equal("test_group" in OK, false);
+});
+
+test("an explicit importable group passes", () => {
+  for (const g of IMPORT_GROUPS) {
+    assert.deepEqual(validateImportPayload({ ...OK, test_group: g }), [], g);
+  }
+});
+
+test("test_group 'legacy' is refused, and the message says why it is unrecoverable", () => {
+  const errs = validateImportPayload({ ...OK, test_group: "legacy" });
+  assert.equal(errs.length, 1);
+  assert.equal(errs[0]!.field, "test_group");
+  assert.match(errs[0]!.message, /never bring a legacy track back/);
+});
+
+test("an unknown test_group is refused, and the message offers the fallback", () => {
+  const errs = validateImportPayload({ ...OK, test_group: "staging" });
+  assert.equal(errs.length, 1);
+  assert.match(errs[0]!.message, /must be one of live \| mem \| mdm/);
+  assert.match(errs[0]!.message, /omit it to use the current catalog mode/);
+});
+
+// --- generate_titles --------------------------------------------------------------------
+
+test("generate_titles is optional and must be a boolean when present", () => {
+  assert.deepEqual(validateImportPayload({ ...OK, generate_titles: true }), []);
+  assert.deepEqual(validateImportPayload({ ...OK, generate_titles: false }), []);
+  const errs = validateImportPayload({ ...OK, generate_titles: "yes" as never });
+  assert.equal(errs.length, 1);
+  assert.equal(errs[0]!.field, "generate_titles");
+  assert.match(errs[0]!.message, /must be a boolean/);
+});
+
+test("a bad group and a bad generate_titles are both reported, with the row problems", () => {
+  const errs = validateImportPayload({
+    ...OK,
+    test_group: "legacy",
+    generate_titles: 1 as never,
+    lessons: [{ internal_name: "A", min_age_months: -1, priority: 300 }],
+  });
+  assert.deepEqual(
+    errs.map((e) => e.field).sort(),
+    ["generate_titles", "min_age_months", "test_group"]
+  );
 });

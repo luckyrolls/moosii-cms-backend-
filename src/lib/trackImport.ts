@@ -29,6 +29,13 @@ export type ImportPayload = {
   track: ImportTrackRef;
   topic_name: string;
   lessons: ImportLesson[];
+  /** Which catalog group to create the track in. ABSENT = the CURRENT catalog mode's group,
+   *  resolved by the route (the mode is I/O, so it is not decided here). Never 'legacy'. */
+  test_group?: string;
+  /** Kick off generate_lesson_titles for the track once the lessons commit. Default TRUE:
+   *  an imported lesson is unusable until it has a title and a description, so the common
+   *  case should not need a second deliberate action. */
+  generate_titles?: boolean;
 };
 
 /** Weeks → months, the agreed conversion (Mark, 2026-12-01). 4.345 = 52/12 weeks per month.
@@ -49,8 +56,19 @@ export const IMPORT_MAX_CHILD_AGE = 999;
 
 export type ImportValidationError = { row: number | null; field: string; message: string };
 
-/** The import always creates into this group (Mark, 2026-12-01). */
-export const IMPORT_TEST_GROUP = "mem";
+/**
+ * The groups an import may create into. **Never `legacy`** (Mark, 2026-12-01): legacy is the
+ * shelf for old work that a mode switch never touches — `tracks_mode_archived_not_legacy`
+ * (128) forbids a legacy track from ever being switcher-archived, so a freshly imported
+ * curriculum put there could never be brought back by switching, and every questionnaire or
+ * check-in hosted on it would be confined to legacy by the same-group rule.
+ */
+export const IMPORT_GROUPS = ["live", "mem", "mdm"] as const;
+export type ImportGroup = (typeof IMPORT_GROUPS)[number];
+
+export function isImportGroup(g: unknown): g is ImportGroup {
+  return typeof g === "string" && (IMPORT_GROUPS as readonly string[]).includes(g);
+}
 
 /** The three columns that decide whether an existing track blocks its name. */
 export type NameClashCandidate = {
@@ -117,6 +135,28 @@ export function validateImportPayload(payload: ImportPayload): ImportValidationE
 
   if (typeof payload.topic_name !== "string" || payload.topic_name.trim() === "") {
     errors.push({ row: null, field: "topic_name", message: "topic_name is required (one topic for the whole sheet)" });
+  }
+
+  // The group, when named. Absent is fine — the route falls back to the current mode.
+  if (payload.test_group !== undefined && !isImportGroup(payload.test_group)) {
+    errors.push({
+      row: null,
+      field: "test_group",
+      message:
+        payload.test_group === "legacy"
+          ? "test_group 'legacy' is not importable: a mode switch can never bring a legacy track " +
+            "back (tracks_mode_archived_not_legacy), so an imported curriculum would be stranded there"
+          : `test_group must be one of ${IMPORT_GROUPS.join(" | ")} (got ${JSON.stringify(payload.test_group)}); ` +
+            `omit it to use the current catalog mode`,
+    });
+  }
+
+  if (payload.generate_titles !== undefined && typeof payload.generate_titles !== "boolean") {
+    errors.push({
+      row: null,
+      field: "generate_titles",
+      message: `generate_titles must be a boolean (got ${JSON.stringify(payload.generate_titles)})`,
+    });
   }
 
   if (!Array.isArray(payload.lessons) || payload.lessons.length === 0) {

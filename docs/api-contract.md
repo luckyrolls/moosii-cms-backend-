@@ -495,6 +495,8 @@ Authorization: Bearer <admin jwt>
 Body: {
   dry_run?: boolean,              // default false
   track: { id: string } | { name: string },   // EXACTLY one: add to, or create
+  test_group?: "live" | "mem" | "mdm",        // ABSENT = the CURRENT catalog mode's group
+  generate_titles?: boolean,      // default TRUE — see 2a-tit
   topic_name: string,             // ONE topic for the whole sheet, by NAME
   lessons: [{
     internal_name: string,        // the sheet's Short Title — THE STABLE KEY
@@ -503,7 +505,8 @@ Body: {
     curator_note?: string         // the source stamp: file, sheet, row, and the original WEEKS
   }]
 }
-→ 200 { ok, track: {...}, topic, lessons_created, lessons_existing, lessons, exists }
+→ 200 { ok, track: {...}, topic, lessons_created, lessons_existing, lessons, exists,
+        titles_job_id, titles_job_skipped }
 ```
 
 **What a row becomes:**
@@ -537,7 +540,7 @@ shared `LessonStubRow` type makes it non-optional so no future caller can forget
 | | |
 |---|---|
 | **400 `invalid_import`** | **every** problem at once — a sheet that fails one row at a time is a bad afternoon. Covers: `track` not exactly one of `{id}`/`{name}`; missing `topic_name`; empty `lessons`; a blank `internal_name`; a **duplicate `internal_name` within the sheet** (case- and space-insensitive — the RPC's `DISTINCT ON` would otherwise collapse them silently and lose a lesson); a non-integer or negative `min_age_months`; a non-positive or non-integer `priority` |
-| **409 `track_exists`** | `{name}` was given and a `'mem'` track of that name **still holds it** — see the rule and the response shape below. Not a silent merge: two sheets with one name would interleave with no way to tell which rows came from where. Scoped to `'mem'` on purpose — the archived **legacy** tracks of the same names (`Gross Motor \| Typical Dev` and friends) are untouched, and a name existing there is not a conflict, because under migration 128 each group has its own tracks |
+| **409 `track_exists`** | `{name}` was given and a track of that name **in the TARGET group still holds it** — see the rule and the response shape below. Not a silent merge: two sheets with one name would interleave with no way to tell which rows came from where. Scoped to the target group on purpose — the archived **legacy** tracks of the same names (`Gross Motor \| Typical Dev` and friends) are untouched, and a name existing there is not a conflict, because under migration 128 each group has its own tracks |
 | **422 `unresolved_topic`** | `topic_name` is outside the 12-row `topics` vocabulary. Shared resolver and shared message with `/lessons/coverage-accept` and `generate_lessons` (`src/lib/lessonStubs.ts`) |
 | **404 `not_found`** | `{id}` is not a track |
 
@@ -545,7 +548,26 @@ shared `LessonStubRow` type makes it non-optional so no future caller can forget
 **left untouched** — never updated, never duplicated. Re-importing an unchanged sheet creates
 nothing and returns `lessons_created: 0` with a note, not an error.
 
-**⚠ WHICH EXISTING TRACK BLOCKS THE NAME (corrected 2026-12-01).** A same-name `'mem'` track
+**THE TARGET GROUP (corrected 2026-12-01 — imports are no longer pinned to `'mem'`).**
+`test_group` is optional; absent, the import uses **the group of the current catalog mode**.
+The response and the dry run both echo the group used and `test_group_source`
+(`"requested"` | `"current_catalog_mode"`), so a preview can say *"into Michelle mode, because
+that is the current mode"* rather than leaving the user to infer it.
+
+**`'legacy'` is refused** (`400 invalid_import`): `tracks_mode_archived_not_legacy` (128) forbids
+a legacy track from ever being switcher-archived, so a curriculum imported there could never be
+brought back by switching, and anything hosted on it would be confined to legacy by the
+same-group rule. The allow-list is `live | mem | mdm`, in `IMPORT_GROUPS`.
+
+If the mode cannot be read and no group was named, the import refuses with
+**`500 catalog_mode_unavailable`** and asks for an explicit `test_group` — it never guesses a
+group. The mode is read even when a group WAS named, so the response can still report whether
+the track will land visible.
+
+The clash check and the hidden-by-mode prediction are both scoped to the **target** group, not
+to `'mem'`.
+
+**⚠ WHICH EXISTING TRACK BLOCKS THE NAME (corrected 2026-12-01).** A same-name track in the TARGET group
 blocks it **unless it was MANUALLY archived** (`archived_at IS NOT NULL AND mode_archived =
 false`) — a human shelved it, so reusing the name is a deliberate act. A track **hidden by the
 catalog mode** (`mode_archived = true`, migration 128) **DOES block it**: it carries an
@@ -580,22 +602,43 @@ Its `track` block differs by what the run would do:
 
 ```
 // adding to an existing track
-track: { action: "add_to_existing", id, name, test_group: "mem",
+track: { action: "add_to_existing", id, name,
+         test_group, test_group_source, current_catalog_mode,
          archived: boolean, hidden_by_mode: boolean }
 
 // creating one
-track: { action: "create", id: null, name, test_group: "mem",
+track: { action: "create", id: null, name,
+         test_group, test_group_source: "requested" | "current_catalog_mode",
          current_catalog_mode: "live" | "mem" | "mdm" | null,
          would_be_hidden_by_mode: boolean | null }
 ```
 
+**TITLES ARE ENQUEUED AUTOMATICALLY** unless `generate_titles: false`. After a REAL import
+that created ≥ 1 lesson, the route starts `generate_lesson_titles { track_id }` (§2a-tit) and
+returns its `titles_job_id`. An imported lesson is unusable until it has a title and a
+description, so the common case does not need a second deliberate action.
+
+| `titles_job_id` | `titles_job_skipped` | when |
+|---|---|---|
+| the job id | `null` | a real import created at least one lesson |
+| `null` | `dry_run` | a preview — the dry run also returns `would_generate_titles` |
+| `null` | `nothing_created` | every row was already in the track |
+| `null` | `disabled` | `generate_titles: false` |
+| `null` | `enqueue_failed` | the lessons committed but the job row did not — `titles_job_error` carries why |
+
+**Ordering and failure, both deliberate.** The job is started **only after the lessons have
+committed**: it reads the track's untitled lessons, so starting it earlier would race its own
+input and title nothing. And **a failure to enqueue never fails the import** — the lessons are
+already written and correct, so losing them over a job row would be absurd. It is reported
+instead, and the CMS's Generate-titles button is the same call.
+
 **`would_be_hidden_by_mode` is the one a preview must not omit.** The `BEFORE INSERT` trigger
 `tracks_mode_insert_default` (128) archives a track whose group is not the current catalog
-mode, so a `'mem'` track created while the mode is `'live'` is **born invisible**. A preview
+mode, so a `'mem'` track created while the mode is `'live'` is **born invisible** (and vice versa). A preview
 silent on that would promise a visible track and deliver a hidden one. A mode that cannot be
 read reports **`null`** — "unknown", never "visible".
 
-**Creating the track:** `test_group: 'mem'`, `created_by` from the verified JWT, and
+**Creating the track:** the target group, `created_by` from the verified JWT, and
 **everything else left to the column defaults** (`weight` 30, `priority` 100, `description` and
 `track_type` NULL). It mirrors the CMS's own create path (moosii-cms `src/data/tracks.ts`)
 except that it does not invent a `track_type` — that column is free text already holding
@@ -604,7 +647,7 @@ except that it does not invent a `track_type` — that column is free text alrea
 **⚠ `archived_at` / `mode_archived` are NEVER written here.** The `BEFORE INSERT` trigger
 `tracks_mode_insert_default` (migration 128) decides: a track whose group is not the **current
 catalog mode** is born archived with `mode_archived = true`, exactly as a mode switch would
-have left it. So when the mode is not `'mem'`, the new track arrives **hidden** — which is
+have left it. So when the target group is not the current mode, the new track arrives **hidden** — which is
 correct, and which the response states as `track.hidden_by_mode` rather than leaving the CMS to
 report a successful import of a track the user cannot see.
 
