@@ -22,10 +22,10 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 132 · Moosii 132** (main);
-prompt track **financial 0010 · Moosii 0008** — ⚠ the prompt track DIVERGES from 0009, which is
-Moosii-only, while **0010 is financial-only** (two check-in prompts, one per project; see their
-entries). Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
+(Current APPLIED high-water, per project from 069: **financial 133 · Moosii 133** (main);
+prompt track **financial 0010 · Moosii 0009** — ⚠ the prompt track DIVERGES: **0009 is
+Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; see their
+entries). Both projects are APPLIED to their own prompt-track high-water. Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
 **082–083 are Moosii-only** (child-health seeds + classify prompt); **084–085, 087–091, 096–097, 100, 106, 114 and 116 are financial-only**
 (all APPLIED).
 Every migration 008..068 is applied and verified on MOOSII, with one caveat: 059 is applied
@@ -1407,7 +1407,7 @@ Main track:
   handler to its four inserts. No rows written.
 
 - **133 — `create_questionnaire_atom` also writes PER-ANSWER ACTIONS (and `points`)** —
-  **DRAFT, PENDING on both projects.**
+  **APPLIED financial (2026-12-01) · APPLIED Moosii (2026-12-01).**
   BOTH PROJECTS, schema only, no rows, **REVIEW REQUIRED** (it replaces a live function the
   WORKING scored generator also calls). The check-in generator needs its actions inside the atom:
   132 covers the questionnaire, questions, answers and the routing rule, but
@@ -1433,6 +1433,18 @@ Main track:
   action, produces NO routing rule and defaults `points` to 7; and an action pointing at a
   nonexistent track is refused and takes the whole atom with it — the 2026-11-30 failure shape,
   moved to the actions.
+  Financial 2026-12-01: apply OK — `133 PRE-CHECK ok on domain financial (132 body confirmed)` →
+  `133 VERIFY: a check-in atom wrote 1 action, no routing rule, points defaulted to 7 — rolled
+  back cleanly` → `133 VERIFY: a bad action was refused (… violates fore…) and took the whole atom
+  with it` → `133 VERIFY ok`. Moosii 2026-12-01: identical output, same two NOTICEs.
+  Post-apply read-only, BOTH projects: new body md5 **`1d09a15223a1dceaa3a0d476a064539d`**
+  (identical on financial and Moosii), `prosecdef=t`, `proconfig={"search_path=public, pg_temp"}`,
+  anon/authenticated EXECUTE **false**, service_role **true**; the body writes
+  `questionnaire_answer_actions`, returns `actions_written` and coalesces `points` to 7;
+  `questionnaire.points` default still `'7'::smallint`; all five of 128's group guards enabled;
+  zero surviving probe rows. Counts unchanged by the apply — financial **0/0/0/0/0**, Moosii
+  **6 questionnaires / 6 questions / 23 answers / 2 actions / 4 rules**, both equal to their
+  pre-apply baselines.
   **UNDO:** restore 132's body verbatim from `migrations/132_create_questionnaire_atom.sql` (it
   must hash back to `98693859…`) and revert the handler. No rows written.
 
@@ -1445,14 +1457,22 @@ Prompt track:
 - **0008** — `internal_name` in the `lesson` + `coverage_audit` prompts: output_schema gains
   the property (properties + required, OpenAI-strict), system_message gains the two-names rule.
 - **0009** — seed the CHECK-IN generation prompt row (`prompt_type='questionnaire_checkin'`) —
-  *** MOOSII ONLY ***, **DRAFT, PENDING Moosii.** ADDITIVE: `prompts.prompt_type` has NO CHECK, so
+  *** MOOSII ONLY ***, **APPLIED Moosii (2026-12-01).** ADDITIVE: `prompts.prompt_type` has NO CHECK, so
   a new type is a guarded INSERT governed only by `prompts_one_active_per_type`; nothing is
   rewritten and no hash guard applies (those are for prompt REWRITES, e.g. 083). Full action
   vocabulary (`add_track`, `add_tag`, `record_milestone`) with the stance rules, the neutral
   opt-out rule and the "a supplied milestone MUST be recorded by some answer" rule. Output schema
   in the permissive `responseSchema` form, as 0005. Its VERIFY checks the schema still carries
   `stance`, `target_id` and the three-value `action_type` enum, and that the SCORED row is
-  untouched. **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'questionnaire_checkin';`
+  untouched.
+  Moosii 2026-12-01: apply OK — `0009 PRE-CHECK ok on domain moosii` → `INSERT 0 1` →
+  `0009 VERIFY ok: questionnaire_checkin seeded, scored row untouched`. Post-apply read-only:
+  `system_message` md5 `af7316b796d867bb9abd12e68f5446ce` (2897 chars), teaches the FULL
+  vocabulary (milestones AND tags, unlike financial's) and carries the retirement rule; schema
+  `stance[0]='affirmative'`, `action_type[2]='record_milestone'`, `target_id` present; one active
+  row per prompt_type (with `segment` at 9 as always — the partial unique index exempts it);
+  questionnaires still 6 and actions still 2, untouched by a prompt seed.
+  **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'questionnaire_checkin';`
 - **0010** — the same row for FINANCIAL — *** FINANCIAL ONLY ***,
   **APPLIED financial (2026-12-01).** Same output schema, DIFFERENT prompt, for a MEASURED reason:
   financial has **ZERO milestones, ZERO tags and ZERO `track_tag_map` rows** (read-only check
