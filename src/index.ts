@@ -149,20 +149,58 @@ async function start() {
   // for one small write and nothing more. Say so immediately rather than leaving this
   // instance's jobs to sit `running` until the next sweep notices.
   let shuttingDown = false;
+  const goDown = (signal: string, code: "interrupted" | "crashed", exitCode: number) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void markInterruptedOnShutdown(signal, code)
+      .catch((err) => console.error("[shutdown] markInterruptedOnShutdown failed:", err))
+      .finally(() => {
+        server.close(() => process.exit(exitCode));
+        // Do not wait on open connections for ever; SIGKILL is coming anyway.
+        setTimeout(() => process.exit(exitCode), 5_000).unref?.();
+      });
+  };
+
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
-      if (shuttingDown) return;
-      shuttingDown = true;
       console.log(`[shutdown] ${signal} received; marking this instance's in-flight jobs interrupted`);
-      void markInterruptedOnShutdown(signal)
-        .catch((err) => console.error("[shutdown] markInterruptedOnShutdown failed:", err))
-        .finally(() => {
-          server.close(() => process.exit(0));
-          // Do not wait on open connections for ever; SIGKILL is coming anyway.
-          setTimeout(() => process.exit(0), 5_000).unref?.();
-        });
+      goDown(signal, "interrupted", 0);
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // THE CRASH NET, added 2026-12-01 after a live pipeline died at 16 of 104 image slots.
+  //
+  // Node TERMINATES THE PROCESS on an unhandled rejection or an uncaught exception, by default
+  // and silently as far as this service was concerned: there was no handler, so the process
+  // simply vanished. No SIGTERM, so no job was marked interrupted; the jobs sat `running` until
+  // the sweep called them `orphaned` three minutes later, which reads exactly like a redeploy.
+  // The cause (an unguarded heartbeat promise) took a database forensic to find.
+  //
+  // So: SAY SO. Log the actual error with its stack, mark this instance's in-flight jobs
+  // `crashed` — a distinct code, because a crash reported as a deploy is a crash nobody
+  // investigates — and exit NON-ZERO so Render restarts rather than parking a wedged process.
+  //
+  // We do NOT try to carry on. After an uncaught throw the process state is undefined, and a
+  // service that keeps serving from an unknown state is worse than one that restarts in two
+  // seconds behind a zero-downtime deploy.
+  // ---------------------------------------------------------------------------
+  process.on("unhandledRejection", (reason) => {
+    const e = reason instanceof Error ? reason : new Error(String(reason));
+    console.error(
+      `[FATAL] unhandled promise rejection — this process is going down (instance ${INSTANCE_ID}):
+${e.stack ?? e.message}`
+    );
+    goDown("unhandledRejection", "crashed", 1);
+  });
+
+  process.on("uncaughtException", (err) => {
+    console.error(
+      `[FATAL] uncaught exception — this process is going down (instance ${INSTANCE_ID}):
+${err.stack ?? err.message}`
+    );
+    goDown("uncaughtException", "crashed", 1);
+  });
 }
 
 start().catch((err) => {

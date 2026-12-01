@@ -156,13 +156,35 @@ export async function runJob(jobId: string): Promise<void> {
   // process open, and cleared in `finally` so it cannot outlive the job.
   inFlight.add(jobId);
   const heartbeat = setInterval(() => {
-    void supabase
-      .from("jobs")
-      .update({ heartbeat_at: new Date().toISOString() })
-      .eq("id", jobId)
-      .then(({ error }) => {
+    // ⚠ THE try/catch HERE IS LOAD-BEARING, and its absence killed a live pipeline on
+    // 2026-12-01 (image stage dead at 16 of 104 slots).
+    //
+    // supabase-js RESOLVES with an `error` object for anything the server answered, so that
+    // branch covers the ordinary cases. But a FETCH-LEVEL failure — a dropped socket, a DNS
+    // blip, an aborted request — REJECTS. Node terminates the process on an unhandled
+    // rejection, and this fires every 30s for every running job, which made it the most
+    // frequent unguarded promise in the service.
+    //
+    // Written as a voided async IIFE rather than a .then() chain because the query builder
+    // returns a PromiseLike: it has no .catch(), so the obvious-looking fix does not compile
+    // and the obvious-looking chain cannot be guarded. Nothing can escape this body.
+    //
+    // Swallowing is right: a missed beat is harmless — the next is 30s away and the sweep
+    // tolerates six (ORPHAN_AFTER_MS).
+    void (async () => {
+      try {
+        const { error } = await supabase
+          .from("jobs")
+          .update({ heartbeat_at: new Date().toISOString() })
+          .eq("id", jobId);
         if (error) console.warn(`[heartbeat] job ${jobId}: ${error.message}`);
-      });
+      } catch (e) {
+        console.warn(
+          `[heartbeat] job ${jobId}: write threw (${e instanceof Error ? e.message : String(e)}); ` +
+          `ignored — the next beat is ${HEARTBEAT_INTERVAL_MS / 1000}s away`
+        );
+      }
+    })();
   }, HEARTBEAT_INTERVAL_MS);
   heartbeat.unref?.();
 
@@ -295,19 +317,27 @@ export function startOrphanSweep(intervalMs: number = SWEEP_INTERVAL_MS): () => 
 // into an explicit failure the CMS can show and a human can retry. Scoped to `inFlight` — the
 // other instance's jobs are not ours to touch, which is the whole reason INSTANCE_ID exists.
 // ---------------------------------------------------------------------------
-export async function markInterruptedOnShutdown(signal: string): Promise<number> {
+export async function markInterruptedOnShutdown(
+  signal: string,
+  // 'interrupted' = an orderly shutdown (SIGTERM from a deploy). 'crashed' = this process is
+  // dying of its own accord. Kept DISTINCT on purpose: a crash that reports itself as a deploy
+  // is a crash nobody investigates, and on 2026-12-01 the difference between the two was the
+  // whole diagnosis.
+  code: "interrupted" | "crashed" = "interrupted"
+): Promise<number> {
   const ids = [...inFlight];
   if (ids.length === 0) return 0;
+
+  const message =
+    code === "crashed"
+      ? `The service CRASHED (${signal}) while this job was running — this was not a deploy. Nothing was rolled back; re-run it, as every batch resumes rather than redoing finished work.`
+      : `The service shut down (${signal}) while this job was running. Nothing was rolled back — re-run it; every batch resumes rather than redoing finished work.`;
 
   const { data, error } = await supabase
     .from("jobs")
     .update({
       status: "failed",
-      error: {
-        code: "interrupted",
-        message: `The service shut down (${signal}) while this job was running. Nothing was rolled back — re-run it; every batch resumes rather than redoing finished work.`,
-        instance_id: INSTANCE_ID,
-      } as never,
+      error: { code, message, signal, instance_id: INSTANCE_ID } as never,
       finished_at: new Date().toISOString(),
     })
     .in("id", ids)
@@ -315,10 +345,10 @@ export async function markInterruptedOnShutdown(signal: string): Promise<number>
     .select("id");
 
   if (error) {
-    console.error(`[shutdown] could not mark ${ids.length} in-flight job(s) interrupted: ${error.message}`);
+    console.error(`[shutdown] could not mark ${ids.length} in-flight job(s) ${code}: ${error.message}`);
     return 0;
   }
   const n = (data ?? []).length;
-  if (n > 0) console.warn(`[shutdown] marked ${n} in-flight job(s) interrupted on ${signal}:`, (data ?? []).map((j) => j.id));
+  if (n > 0) console.warn(`[shutdown] marked ${n} in-flight job(s) ${code} on ${signal}:`, (data ?? []).map((j) => j.id));
   return n;
 }
