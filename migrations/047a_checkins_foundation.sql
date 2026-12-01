@@ -121,15 +121,22 @@ ALTER TABLE questionnaire_questions
 -- is spelled/inlined) is RECONSTRUCTED to produce those confirmed constraints; the
 -- COLUMNS and CONSTRAINTS themselves are confirmed, the DDL phrasing is not a byte record.
 CREATE TABLE questionnaire_answer_actions (
-  -- Columns — full list confirmed: id, answer_id, action_type, track_id, tag_id,
-  -- milestone_id, repeat_after_days, created_at, updated_at.
+  -- Columns — full list confirmed AT THE TIME OF 047a: id, answer_id, action_type, track_id,
+  -- tag_id, milestone_id, repeat_after_days, created_at, updated_at. `repeat_after_days` is
+  -- GONE as of 053 (see the struck-through line below); the live column list today is the
+  -- other eight.
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),      -- confirmed (PK, default gen_random_uuid())
   answer_id         uuid NOT NULL,                                   -- confirmed (FK below)
   action_type       text NOT NULL,                                  -- confirmed (CHECK below)
   track_id          uuid,                                           -- confirmed (FK below)
   tag_id            uuid,                                           -- confirmed (FK below)
   milestone_id      uuid,                                           -- confirmed (FK below)
-  repeat_after_days integer,                                        -- confirmed (CHECK below); RECONSTRUCTED type=integer
+  -- ⚠ NO LONGER LIVE (noted 2026-12-01). Migration 053 moved check-in cadence off the ACTION
+  -- and onto the ANSWER (`questionnaire_answers.repeat_after_days`), and dropped this column:
+  -- a read of live Moosii errors with `column qaa.repeat_after_days does not exist`. The line
+  -- is kept, struck through, because this file is the reconstruction of the 047a change as it
+  -- was — and because "confirmed" below referred to that moment, not to today.
+  -- repeat_after_days integer,                                     -- WAS confirmed in 047a; REMOVED by 053
   created_at        timestamptz NOT NULL DEFAULT now(),             -- confirmed
   updated_at        timestamptz NOT NULL DEFAULT now(),             -- confirmed
 
@@ -137,9 +144,11 @@ CREATE TABLE questionnaire_answer_actions (
   CONSTRAINT questionnaire_answer_actions_action_type_check
     CHECK (action_type = ANY (ARRAY['add_track'::text, 'add_tag'::text, 'record_milestone'::text])),
 
-  -- repeat_after_days — confirmed live CHECK (NULL allowed, else strictly positive):
-  CONSTRAINT questionnaire_answer_actions_repeat_after_days_check
-    CHECK (repeat_after_days IS NULL OR repeat_after_days > 0),
+  -- repeat_after_days — WAS a confirmed live CHECK (NULL allowed, else strictly positive).
+  -- Struck through with its column by 053, so this CREATE TABLE stays executable for anyone
+  -- rebuilding a local harness from these files:
+  -- CONSTRAINT questionnaire_answer_actions_repeat_after_days_check
+  --   CHECK (repeat_after_days IS NULL OR repeat_after_days > 0),
 
   -- ┌────────────────────────────────────────────────────────────────────────┐
   -- │ qaa_payload_matches_type — TRANSCRIBED VERBATIM. Do not re-derive.       │

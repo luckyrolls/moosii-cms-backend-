@@ -1019,6 +1019,136 @@ PATCH /questionnaire-prompt    → 200 { prompt }   // body: { system_message?, 
 optional (null = provider default). **`output_schema` is NOT editable** (response
 contract). A blank `system_message` is ignored (can't blank the prompt).
 
+**⚠ `type: 'scored' | 'checkin'` (2026-12-01, new).** One job type, two shapes. `'scored'` is
+the DEFAULT and is what every existing caller sends (no `type` key at all): behaviour is
+byte-identical to the above. `'checkin'` writes a `kind='checkin'` questionnaire whose routing
+is PER-ANSWER ACTIONS and which has NO `questionnaire_response` rule.
+
+```
+POST /jobs
+Body: {
+  type: "generate_questionnaire",
+  input: {
+    type: "checkin",             // required for this shape; omit it for a scored one
+    host_track_id: string,       // required — the check-in's own track FK (placement)
+    age_months: number,          // required — single age gate (months)
+    target_track_ids?: string[], // 0..N — the ONLY tracks an answer may add
+    tag_ids?: string[],          // 0..N — the ONLY tags an answer may add
+    milestone_id?: string,       // 0..1 — the ONLY milestone an answer may record
+    points?: number,             // optional; else 7, written EXPLICITLY (see below)
+    topic_id?: string,           // optional real topics.id FK
+    author_instructions?: string // optional free text, appended to the user prompt
+  }
+}
+→ 202 { job_id }
+```
+
+The three id lists are **ALLOW-LISTS, not routing rules.** The model decides which answer
+carries which action; it may only ever point at an id supplied here, and the handler refuses an
+atom that points anywhere else. There is no `target_track_id` (singular) and no
+`add_threshold`: a check-in has no score (the app writes 0 as the completion score) and no
+bands, so there is nothing to threshold.
+
+**Refusals — all of them BEFORE the model is called**, at `POST /jobs`, so the CMS can show
+them and nothing is paid for:
+
+| | |
+|---|---|
+| **400 `empty_action_targets`** | `target_track_ids`, `tag_ids` AND `milestone_id` are all empty — no answer could carry an action, so the check-in would change nothing. Decided from the input alone; reads no database |
+| **400 `unknown_target`** | a supplied track / tag / milestone id is not a row. Names the offending ids |
+| **400 `unusable_track`** | the host or a target is **archived** or in the **Legacy** group. A mode-hidden track (`mode_archived`) says so and says to switch to its mode; a Legacy one is refused even when the host is Legacy too — the same rule the CMS picker applies to any NEW link, unlike the scored path where legacy→legacy is a legal same-group pair |
+| **409 `cross_group_link`** | the host and a target are in different catalog groups. Names **every** offender and its group, and the TAG it was reached through if it came via `track_tag_map` — which is how 128's guard expands a tag link, so the precondition expands it the same way |
+
+**Validation of the model's output** reuses the scored path's retry (`MAX_GEN_ATTEMPTS = 3`).
+The rules, all in `src/lib/checkinAtom.ts` and unit-tested there: ≥1 question, each with ≥2
+answers; a labelled `stance` per answer (`affirmative | negative | neutral`), cross-checked
+against an opt-out phrase list so "Not sure" cannot be labelled affirmative; every action
+target inside the allow-lists; a **neutral answer carries no action at all**;
+`record_milestone` only on an **affirmative** answer, only the supplied milestone, at most one
+per answer (051's index); ≥1 answer in the whole atom carrying an action.
+
+**⚠ MILESTONE AGREEMENT — the trap this slice is built around.** Milestone suppression reads
+`questionnaire.milestone_id` and **never** the action's (`rebuildMlp.ts:69-71, :119-122`). So a
+check-in that records a fact without being mapped itself would write the fact and then keep
+asking **forever**. Therefore: the questionnaire is stamped with exactly the milestone its
+answers record, and the two disagreeing is a refusal, not a silent asymmetry. A supplied
+`milestone_id` that **no** answer records is also refused, for the mirror-image reason — it
+would be mapped to a fact nothing in it can produce.
+
+**The model's action shape is `{ action_type, target_id }` — one id, not three.** The table
+stores the target in whichever of `track_id` / `tag_id` / `milestone_id` the type requires
+(`qaa_payload_matches_type`), and the handler fans it out. The model is not asked for that
+shape because OpenAI strict structured outputs put every property of every object in
+`required`, which would force all three ids on every action — exactly the combination the
+CHECK forbids.
+
+**Writes (ALL as draft, in ONE transaction — migrations 132 + 133):** one `questionnaire`
+(`kind='checkin'`, `track_id = host_track_id`, `is_published=false`,
+`milestone_id =` the recorded milestone or NULL, `priority` COPIED from the HOST track —
+there is no single target to copy from — never NULL), its `questionnaire_questions` (status
+`pending`, `type` = `''`) + `questionnaire_answers` (**every `score` an explicit 0**), and the
+`questionnaire_answer_actions` for each answer. **No `questionnaire_response` row.** 133 brought
+the actions inside the atom; before it they were a second transaction, i.e. the
+2026-11-30 failure shape again.
+
+**`points` is written EXPLICITLY** (supplied value, else 7) rather than inherited from the
+column default, because a `kind='checkin'` pays `questionnaire.points` on **EVERY** completion
+— migration 112 exempts only diagnostics from repeat payment. The scored path still inherits
+the default, and 133's PRE-CHECK asserts that default is still 7, so the stored value is
+unchanged either way.
+
+**No recurrence in v1** (Mark, 2026-12-01): no `repeat_after_days` is written anywhere, so a
+generated check-in is one-shot until a human authors an interval on an answer (053).
+
+**SINGLE CHOICE ONLY.** Multi-select is out of scope and unsupported by the app:
+`useFinishQuestionnaire`'s `selections` is `Record<questionId, answerId>` and it writes one row
+per answered question. `questionnaire_questions.type` is written as `''` — the CMS writes no
+`type` at all when it adds a question, so that default is what every hand-built check-in
+carries, and neither surface branches on the value.
+
+Prompt + output schema are DB-composed, their own row: `prompt_type = 'questionnaire_checkin'`
+(**migration 0009 on Moosii, 0010 on financial**). Two seeds, not one: financial has zero
+milestones, zero tags and zero `track_tag_map` rows, so `record_milestone` and `add_tag` are
+unusable there and its prompt teaches **`add_track` only**. Provider is the same
+`QUESTIONNAIRE_WRITER` env var; the schema is stored in the permissive `responseSchema` form.
+
+`jobs.result` on success:
+```json
+{
+  "kind": "checkin",
+  "questionnaire_id": "uuid",
+  "is_published": false,
+  "host_track_id": "uuid",
+  "target_track_ids": ["uuid"],
+  "tag_ids": [],
+  "milestone_id": "uuid",
+  "age_months": 9,
+  "points": 7,
+  "priority": 100,
+  "questions_written": 2,
+  "answers_written": 5,
+  "actions_written": 3,
+  "actions_by_type": { "add_track": 2, "add_tag": 0, "record_milestone": 1 },
+  "response_rule_id": null,
+  "provider": "openai",
+  "model": "gpt-4o-2024-08-06",
+  "attempts": 1,
+  "correlation_id": "uuid"
+}
+```
+
+**Approval is UNCHANGED and is the same single gate as a scored one:**
+`POST /questionnaires/:id/publish` flips `is_published` and marks every question `approved`
+(the app reads `answer_status='approved'`). There is **no** editorial → clinical ladder for
+questionnaires — that is cards only — and **nothing resets on edit**: editing an answer or
+re-pointing an action on a PUBLISHED check-in changes what it does to parents with no
+re-approval and no audit. Hardening that is a separate slice (CK3).
+
+**⚠ A check-in cannot retire for a parent with 2+ children.** The milestone writer requires
+EXACTLY ONE child (`recordCheckinMilestones.ts:103-118`) while suppression resolves the
+YOUNGEST (`rebuildMlp.ts:80-94`). Nothing in the answer flow names a child. Out of scope here
+and recorded in `docs/FINDINGS-checkin-generator.md` §7.
+
 ---
 
 ### 2e-del. Delete a lesson / questionnaire (full teardown) — DELIVERED
