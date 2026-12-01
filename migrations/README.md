@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 132 · Moosii 131** (main) + **0008**
+(Current APPLIED high-water, per project from 069: **financial 132 · Moosii 132** (main) + **0008**
 (prompt track). Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
 **082–083 are Moosii-only** (child-health seeds + classify prompt); **084–085, 087–091, 096–097, 100, 106, 114 and 116 are financial-only**
 (all APPLIED).
@@ -1348,7 +1348,7 @@ Main track:
   `seg_status_derived(uuid)`. No rows written, nothing else to undo.
 
 - **132 — `create_questionnaire_atom`: a generated questionnaire written in ONE transaction** —
-  **APPLIED financial (2026-12-01) · PENDING Moosii.**
+  **APPLIED financial (2026-12-01) · APPLIED Moosii (2026-12-01).**
   BOTH PROJECTS, schema only, no rows. `generate_questionnaire` wrote the atom with FOUR
   PostgREST calls, i.e. four transactions, so a refusal on the last one left the earlier rows
   behind. That is not hypothetical: job `97a1bf97-dce8-405b-860a-6a0b07f820d5` (Moosii,
@@ -1388,8 +1388,19 @@ Main track:
   pg_temp"}`, anon/authenticated EXECUTE **false**, service_role **true**, body md5 as above;
   questionnaire/questions/answers/rules still **0 / 0 / 0 / 0**; zero rows named `132 VERIFY%`;
   all five of 128's group guards still enabled.
-  ⚠ **CODE DEPENDENCY: the handler calls this function and does NOT degrade without it.** Moosii
-  must be applied BEFORE the slice is pushed, or `generate_questionnaire` breaks there.
+  Moosii 2026-12-01: apply OK — `132 PRE-CHECK ok on domain moosii` → `132 VERIFY: nonexistent
+  track_id (FK 23503) -> refused (… violates foreign ke…), 0 rows left behind` → **`132 VERIFY:
+  cross-group link (128 guard) -> refused (cross-group questionnaire link (1 in total).
+  questionnaire_response.tr…), 0 rows left behind`** → `132 VERIFY ok: create_questionnaire_atom is
+  atomic (2 probe(s)), SECURITY DEFINER, service_role only`. Moosii has THREE groups (live 31,
+  legacy 39, mem 2), so **both** probes ran and probe 2 exercised 128's guard directly — the exact
+  refusal that started this slice, now leaving nothing behind. Post-apply read-only: body md5
+  **identical to financial's**, `prosecdef=t`, `proconfig={"search_path=public, pg_temp"}`,
+  anon/authenticated EXECUTE false, service_role true; questionnaire/questions/answers/rules
+  **6 / 6 / 23 / 4**, unchanged from the pre-apply baseline; zero rows named `132 VERIFY%`; all five
+  of 128's group guards still enabled.
+  ⚠ **CODE DEPENDENCY: the handler calls this function and does NOT degrade without it.** Both
+  projects were applied BEFORE the slice was pushed, in that order.
   **UNDO:** `DROP FUNCTION IF EXISTS public.create_questionnaire_atom(jsonb);` and revert the
   handler to its four inserts. No rows written.
 
