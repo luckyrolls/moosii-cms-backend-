@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   monthsFromWeeks,
+  nameClash,
+  IMPORT_TEST_GROUP,
   validateImportPayload,
   planImport,
   IMPORT_MAX_CHILD_AGE,
@@ -194,4 +196,67 @@ test("the miss message names the offenders, the allowed set, and that nothing wa
   assert.match(msg, /gross motor/);
   assert.match(msg, /Allowed: development, safety/);
   assert.match(msg, /Nothing inserted\./);
+});
+
+// --- the name clash, and the mode-hidden track that used to slip through -----------------
+
+const MANUALLY_ARCHIVED = {
+  id: "t-shelved",
+  track_name: "Gross Motor | Typical Dev",
+  archived_at: "2026-06-01T00:00:00Z",
+  mode_archived: false,
+};
+const HIDDEN_BY_MODE = {
+  id: "t-hidden",
+  track_name: "Gross Motor | Typical Dev",
+  archived_at: "2026-11-01T00:00:00Z",
+  mode_archived: true,
+};
+const LIVE = {
+  id: "t-live",
+  track_name: "Gross Motor | Typical Dev",
+  archived_at: null,
+  mode_archived: false,
+};
+
+test("a free name clashes with nothing", () => {
+  assert.equal(nameClash([]), null);
+});
+
+test("a LIVE same-name track blocks the name", () => {
+  assert.deepEqual(nameClash([LIVE]), { id: "t-live", track_name: LIVE.track_name, reason: "live" });
+});
+
+test("a MODE-HIDDEN same-name track blocks the name — the bug this fixes", () => {
+  // It carries an archived_at (the mode switch set it) but it is still a real track that
+  // returns the moment someone switches group. The first version filtered on
+  // `archived_at IS NULL`, so this was invisible and an import in Live or Michelle mode
+  // created a second, hidden copy with the sheet's lessons split across the two.
+  assert.deepEqual(nameClash([HIDDEN_BY_MODE]), {
+    id: "t-hidden",
+    track_name: HIDDEN_BY_MODE.track_name,
+    reason: "hidden_by_mode",
+  });
+});
+
+test("a MANUALLY archived same-name track does NOT block the name", () => {
+  // A human shelved it, so reusing the name is a deliberate act — the same distinction
+  // trackExcludedFromBatch draws between the two kinds of archived.
+  assert.equal(nameClash([MANUALLY_ARCHIVED]), null);
+});
+
+test("mode_archived wins over a manually archived sibling, whatever the order", () => {
+  assert.equal(nameClash([MANUALLY_ARCHIVED, HIDDEN_BY_MODE])!.reason, "hidden_by_mode");
+  assert.equal(nameClash([HIDDEN_BY_MODE, MANUALLY_ARCHIVED])!.reason, "hidden_by_mode");
+});
+
+test("a null mode_archived is treated as not-mode-archived", () => {
+  // The column is NOT NULL in the DB; if a read ever yields null, fall back to the
+  // archived_at reading rather than guessing it is hidden.
+  assert.equal(nameClash([{ ...MANUALLY_ARCHIVED, mode_archived: null }]), null);
+  assert.equal(nameClash([{ ...LIVE, mode_archived: null }])!.reason, "live");
+});
+
+test("the import's target group is mem, in one place", () => {
+  assert.equal(IMPORT_TEST_GROUP, "mem");
 });

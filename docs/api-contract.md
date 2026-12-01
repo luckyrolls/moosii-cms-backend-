@@ -537,7 +537,7 @@ shared `LessonStubRow` type makes it non-optional so no future caller can forget
 | | |
 |---|---|
 | **400 `invalid_import`** | **every** problem at once — a sheet that fails one row at a time is a bad afternoon. Covers: `track` not exactly one of `{id}`/`{name}`; missing `topic_name`; empty `lessons`; a blank `internal_name`; a **duplicate `internal_name` within the sheet** (case- and space-insensitive — the RPC's `DISTINCT ON` would otherwise collapse them silently and lose a lesson); a non-integer or negative `min_age_months`; a non-positive or non-integer `priority` |
-| **409 `track_exists`** | `{name}` was given and a **non-archived `'mem'` track of that name already exists**. Not a silent merge: two sheets with one name would interleave with no way to tell which rows came from where. The message carries the id to re-send as `{ id }`. Scoped to `'mem'` on purpose — the archived **legacy** tracks of the same names (`Gross Motor \| Typical Dev` and friends) are untouched, and a name existing there is not a conflict, because under migration 128 each group has its own tracks |
+| **409 `track_exists`** | `{name}` was given and a `'mem'` track of that name **still holds it** — see the rule and the response shape below. Not a silent merge: two sheets with one name would interleave with no way to tell which rows came from where. Scoped to `'mem'` on purpose — the archived **legacy** tracks of the same names (`Gross Motor \| Typical Dev` and friends) are untouched, and a name existing there is not a conflict, because under migration 128 each group has its own tracks |
 | **422 `unresolved_topic`** | `topic_name` is outside the 12-row `topics` vocabulary. Shared resolver and shared message with `/lessons/coverage-accept` and `generate_lessons` (`src/lib/lessonStubs.ts`) |
 | **404 `not_found`** | `{id}` is not a track |
 
@@ -545,9 +545,55 @@ shared `LessonStubRow` type makes it non-optional so no future caller can forget
 **left untouched** — never updated, never duplicated. Re-importing an unchanged sheet creates
 nothing and returns `lessons_created: 0` with a note, not an error.
 
+**⚠ WHICH EXISTING TRACK BLOCKS THE NAME (corrected 2026-12-01).** A same-name `'mem'` track
+blocks it **unless it was MANUALLY archived** (`archived_at IS NOT NULL AND mode_archived =
+false`) — a human shelved it, so reusing the name is a deliberate act. A track **hidden by the
+catalog mode** (`mode_archived = true`, migration 128) **DOES block it**: it carries an
+`archived_at` that the mode switch set, but it is still a real track that returns the moment
+someone switches to its group. The first version filtered on `archived_at IS NULL`, which made
+a mode-hidden track invisible to the check — so an import run in Live or Michelle mode created a
+**second, hidden copy** of a track that already existed, with the sheet's lessons split across
+the two and nothing to show it. The rule is `nameClash` in `src/lib/trackImport.ts`, pure and
+unit-tested, and it draws the same `archived_at` / `mode_archived` distinction as
+`trackExcludedFromBatch`.
+
+The refusal is STRUCTURED, so the CMS can offer "add to it" without parsing prose — the house
+`{ error: { code, message } }` envelope, with the ids riding inside it:
+
+```
+→ 409 { error: {
+    code: "track_exists",
+    message: "A 'mem' track named \"Gross Motor | Typical Dev\" is hidden by the current catalog
+              mode (it comes back with a switch, so its name is still taken) (3e2203cc…).
+              Re-send with track: { id: \"3e2203cc…\" } to add these lessons to it.",
+    existing_track_id: "3e2203cc…",
+    existing_track_name: "Gross Motor | Typical Dev",
+    existing_track_state: "hidden_by_mode" | "live"
+  } }
+```
+
 **`dry_run: true`** runs the identical validation and the identical plan, writes nothing, and
 returns `would_create` / `already_exists` plus every row as it would be written (including the
 computed ages and the stamp) — what the CMS preview renders before the user confirms.
+
+Its `track` block differs by what the run would do:
+
+```
+// adding to an existing track
+track: { action: "add_to_existing", id, name, test_group: "mem",
+         archived: boolean, hidden_by_mode: boolean }
+
+// creating one
+track: { action: "create", id: null, name, test_group: "mem",
+         current_catalog_mode: "live" | "mem" | "mdm" | null,
+         would_be_hidden_by_mode: boolean | null }
+```
+
+**`would_be_hidden_by_mode` is the one a preview must not omit.** The `BEFORE INSERT` trigger
+`tracks_mode_insert_default` (128) archives a track whose group is not the current catalog
+mode, so a `'mem'` track created while the mode is `'live'` is **born invisible**. A preview
+silent on that would promise a visible track and deliver a hidden one. A mode that cannot be
+read reports **`null`** — "unknown", never "visible".
 
 **Creating the track:** `test_group: 'mem'`, `created_by` from the verified JWT, and
 **everything else left to the column defaults** (`weight` 30, `priority` 100, `description` and

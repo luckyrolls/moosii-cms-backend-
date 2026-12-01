@@ -49,6 +49,50 @@ export const IMPORT_MAX_CHILD_AGE = 999;
 
 export type ImportValidationError = { row: number | null; field: string; message: string };
 
+/** The import always creates into this group (Mark, 2026-12-01). */
+export const IMPORT_TEST_GROUP = "mem";
+
+/** The three columns that decide whether an existing track blocks its name. */
+export type NameClashCandidate = {
+  id: string;
+  track_name: string | null;
+  archived_at: string | null;
+  mode_archived: boolean | null;
+};
+
+/**
+ * PURE. Does an existing same-name track in the target group block creating a new one?
+ *
+ * ⚠ THE DISTINCTION THAT MATTERS, and that the first version of this got wrong: a track hidden
+ * by the CATALOG MODE (`mode_archived`, migration 128) is NOT free to reuse. It carries an
+ * `archived_at` — the mode switch set it — but it is still a live track that comes back the
+ * moment someone switches to its group. Filtering on `archived_at IS NULL` therefore made it
+ * INVISIBLE to the clash check, so importing while in Live or Michelle mode would have
+ * created a SECOND, hidden copy of a track that already existed, with the sheet's lessons
+ * split across the two and nothing to indicate it.
+ *
+ * Only a MANUALLY archived track frees its name: `archived_at IS NOT NULL AND
+ * mode_archived = false` — a human shelved it, so reusing the name is a deliberate act.
+ * (Same `archived_at` + `mode_archived` reading as `trackExcludedFromBatch` in
+ * approvalSafety.ts, for the same reason: the two kinds of "archived" mean different things.)
+ *
+ * Returns the blocking track, or null when the name is free.
+ */
+export function nameClash(
+  candidates: readonly NameClashCandidate[]
+): { id: string; track_name: string | null; reason: "live" | "hidden_by_mode" } | null {
+  for (const c of candidates) {
+    if (c.mode_archived === true) {
+      return { id: c.id, track_name: c.track_name, reason: "hidden_by_mode" };
+    }
+    if (c.archived_at === null) {
+      return { id: c.id, track_name: c.track_name, reason: "live" };
+    }
+    // archived_at set AND not mode_archived = manually shelved: the name is free.
+  }
+  return null;
+}
+
 /**
  * PURE. Everything wrong with a payload, all of it at once — a spreadsheet import that fails
  * one row at a time is a bad afternoon. `row` is the 1-based index within `lessons`, or null

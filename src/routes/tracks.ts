@@ -4,7 +4,10 @@ import { apiError } from "../lib/errors";
 import {
   validateImportPayload,
   planImport,
+  nameClash,
+  IMPORT_TEST_GROUP,
   type ImportPayload,
+  type NameClashCandidate,
 } from "../lib/trackImport";
 import {
   createLessonStubs,
@@ -106,24 +109,44 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
     if (!data) { apiError(res, 404, "not_found", `No track with id ${trackId}.`); return; }
     track = data;
   } else {
-    const { data: clash, error: clashErr } = await db
+    // NOTE the absence of an `archived_at` filter. A track hidden by the catalog mode carries
+    // an archived_at but is NOT free to reuse (nameClash explains why) — filtering it out here
+    // is exactly the bug this check had: importing in Live or Michelle mode would have created
+    // a second, hidden copy. Every same-name track in the group is fetched and the pure rule
+    // decides.
+    const { data: candidates, error: clashErr } = await db
       .from("tracks")
-      .select("id, track_name")
-      .eq("test_group", "mem")
-      .is("archived_at", null)
+      .select("id, track_name, archived_at, mode_archived")
+      .eq("test_group", IMPORT_TEST_GROUP)
       .ilike("track_name", trackName!);
     if (clashErr) { apiError(res, 500, "db_error", clashErr.message); return; }
-    if ((clash ?? []).length > 0) {
-      apiError(res, 409, "track_exists",
-        `A live 'mem' track named "${trackName}" already exists (${clash[0].id}). ` +
-        `Re-send with track: { id: "${clash[0].id}" } to add these lessons to it.`);
+
+    const blocking = nameClash((candidates ?? []) as NameClashCandidate[]);
+    if (blocking) {
+      const why =
+        blocking.reason === "hidden_by_mode"
+          ? `is hidden by the current catalog mode (it comes back with a switch, so its name is still taken)`
+          : `already exists`;
+      // Structured, so the CMS can offer "add to it" without parsing prose. The house
+      // envelope is { error: { code, message } }; the two ids ride inside it.
+      res.status(409).json({
+        error: {
+          code: "track_exists",
+          message:
+            `A '${IMPORT_TEST_GROUP}' track named "${blocking.track_name ?? trackName}" ${why} ` +
+            `(${blocking.id}). Re-send with track: { id: "${blocking.id}" } to add these lessons to it.`,
+          existing_track_id: blocking.id,
+          existing_track_name: blocking.track_name,
+          existing_track_state: blocking.reason,
+        },
+      });
       return;
     }
     // Not created yet — the dry run must not write, and the real run creates it at step 5.
     track = {
       id: "(not created yet)",
       track_name: trackName,
-      test_group: "mem",
+      test_group: IMPORT_TEST_GROUP,
       archived_at: null,
       mode_archived: false,
     };
@@ -168,13 +191,13 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
         action: trackId ? "add_to_existing" : "create",
         id: trackId,
         name: track.track_name,
-        test_group: "mem",
+        test_group: IMPORT_TEST_GROUP,
         ...(trackId
           ? { archived: track.archived_at !== null, hidden_by_mode: track.mode_archived === true }
           : {
               current_catalog_mode: currentMode,
               // null mode = could not be read; say "unknown", never "visible".
-              would_be_hidden_by_mode: currentMode === null ? null : currentMode !== "mem",
+              would_be_hidden_by_mode: currentMode === null ? null : currentMode !== IMPORT_TEST_GROUP,
             }),
       },
       topic: { name: payload.topic_name, topic_id },
@@ -231,7 +254,7 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       .from("tracks")
       .insert({
         track_name: trackName,
-        test_group: "mem",
+        test_group: IMPORT_TEST_GROUP,
         ...(req.user?.id && { created_by: req.user.id }),
       })
       .select("id, track_name, test_group, archived_at, mode_archived")
