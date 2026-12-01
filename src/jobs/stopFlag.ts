@@ -15,13 +15,6 @@
 import { supabase } from "../supabase";
 import { stopRequested } from "./pipelineStages";
 
-// TEMPORARY BRIDGE — drop with `npm run gen:types` once migration 136 is applied on MOOSII (the
-// generator reads Moosii). `database.types.ts` predates jobs.stop_requested_at, so a typed
-// read or write of it is a compile error. Scoped to this module, which is the only place that
-// touches the column.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db136 = supabase as any;
-
 // The pure predicate lives with the other pure decisions (pipelineStages.ts), so a pure test
 // does not have to import a database client to use it. Re-exported here for callers that
 // already import this module.
@@ -36,7 +29,7 @@ export { stopRequested };
  */
 export async function isStopRequested(jobId: string): Promise<boolean> {
   try {
-    const { data, error } = await db136
+    const { data, error } = await supabase
       .from("jobs")
       .select("stop_requested_at")
       .eq("id", jobId)
@@ -55,7 +48,7 @@ export async function isStopRequested(jobId: string): Promise<boolean> {
 /** Request a stop on a job. Idempotent: the FIRST request wins, so a second press does not
  *  move the timestamp and "when was this asked for" stays true. */
 export async function requestStop(jobId: string): Promise<{ ok: boolean; already: boolean; at: string | null }> {
-  const { data: before, error: readErr } = await db136
+  const { data: before, error: readErr } = await supabase
     .from("jobs")
     .select("stop_requested_at, status")
     .eq("id", jobId)
@@ -67,7 +60,7 @@ export async function requestStop(jobId: string): Promise<{ ok: boolean; already
   }
 
   const at = new Date().toISOString();
-  const { error } = await db136
+  const { error } = await supabase
     .from("jobs")
     .update({ stop_requested_at: at })
     .eq("id", jobId)

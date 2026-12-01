@@ -2204,6 +2204,7 @@ export type Database = {
           result: Json | null;
           started_at: string | null;
           status: string;
+          stop_requested_at: string | null;
           type: string;
         };
         ComputedFields: never;
@@ -2218,6 +2219,7 @@ export type Database = {
           result?: Json | null;
           started_at?: string | null;
           status?: string;
+          stop_requested_at?: string | null;
           type: string;
         };
         Update: {
@@ -2231,6 +2233,7 @@ export type Database = {
           result?: Json | null;
           started_at?: string | null;
           status?: string;
+          stop_requested_at?: string | null;
           type?: string;
         };
         Relationships: [];

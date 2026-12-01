@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 135 · Moosii 135** (main);
+(Current APPLIED high-water, per project from 069: **financial 136 · Moosii 136** (main);
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1527,6 +1527,43 @@ Main track:
   **UNDO:** `DROP INDEX IF EXISTS public.idx_jobs_running_heartbeat;` then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS heartbeat_at, DROP COLUMN IF EXISTS instance_id;`
   and revert the runner to the startup-only reaper. No rows written.
+
+- **136 — `jobs.stop_requested_at`, and `'stopped'` as a job status** —
+  **APPLIED financial (2026-12-01) · APPLIED Moosii (2026-12-01).**
+  BOTH PROJECTS, schema only, no rows. **Part (a) ADDITIVE; part (b) REVIEW REQUIRED.**
+  **WHY.** The track pipeline runs 10–20 minutes, so Stop has to work mid-stage, and a stopped run
+  has to be distinguishable from a failed one. Neither existed: no stop mechanism of any kind, and
+  `jobs_status_check` admitted exactly four statuses.
+  **(a) `stop_requested_at`** — nullable, no default, no backfill, no index (read by primary key,
+  never scanned). A request, not a state: the pipeline parent reads it before each stage and the
+  two batch handlers read it between units, finish the unit in flight, and end `stopped` with
+  their partial results. A timestamp rather than a boolean so a stop racing a natural finish is
+  diagnosable.
+  **(b) `'stopped'`** — REVIEW REQUIRED. Reporting a deliberate stop as `failed` would corrupt the
+  one signal the CMS, the rebuild coalescer (`listOpenRebuilds` filters queued/running) and the
+  orphan sweep all branch on. PostgreSQL cannot widen a CHECK in place, so it is DROP + ADD in ONE
+  transaction — `jobs` is never unconstrained from another session's view — re-added under the
+  SAME name, so nothing referring to it by name changes. The new set is a strict superset, so no
+  existing row can be invalidated; asserted anyway.
+  PRE-CHECK asserts the constraint is still the expected FOUR-value version (naming what it found
+  if not), refuses an already-widened one, and counts **zero rows outside the new set** — without
+  which the `ADD` would abort with a bare 23514 and no clue. VERIFY proves BEHAVIOUR rather than
+  the definition string: it inserts **all five** statuses AND a sixth (`'paused'`) that must be
+  refused, in a sub-transaction that always rolls back.
+  Financial 2026-12-01: apply OK — `136 PRE-CHECK ok on domain financial — column free, constraint
+  is the expected 4-value version, 0 rows outside the new 5-value set` → `ALTER TABLE` x3 →
+  `136 VERIFY ok: … accepts all five statuses and refuses a sixth`. Moosii 2026-12-01: identical
+  output. Post-apply read-only on BOTH: the column nullable with no default; the constraint under
+  the same name with exactly the five values; `jobs_pkey` + `jobs_status_check` the only
+  constraints (nothing else disturbed by the DROP); **financial 247 jobs / Moosii 674 jobs, 0 with
+  a stop flag, 0 `stopped`, 0 probe rows**; status distributions unchanged (financial 236
+  succeeded / 11 failed, Moosii 598 / 76).
+  `database.types.ts` regenerated from Moosii in the same pass — **3 insertions, no deletions**,
+  exactly `stop_requested_at` in Row/Insert/Update — and the temporary `(supabase as any)` bridge
+  in `src/jobs/stopFlag.ts` (`db136`) is GONE; the module is fully typed.
+  **UNDO:** `ALTER TABLE public.jobs DROP CONSTRAINT jobs_status_check;` then — **after** failing
+  any `'stopped'` rows, or the re-add refuses — re-add the four-value CHECK, then
+  `ALTER TABLE public.jobs DROP COLUMN IF EXISTS stop_requested_at;`
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
