@@ -22,8 +22,10 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 132 · Moosii 132** (main) + **0008**
-(prompt track). Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
+(Current APPLIED high-water, per project from 069: **financial 132 · Moosii 132** (main);
+prompt track **financial 0010 · Moosii 0008** — ⚠ the prompt track DIVERGES from 0009, which is
+Moosii-only, while **0010 is financial-only** (two check-in prompts, one per project; see their
+entries). Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
 **082–083 are Moosii-only** (child-health seeds + classify prompt); **084–085, 087–091, 096–097, 100, 106, 114 and 116 are financial-only**
 (all APPLIED).
 Every migration 008..068 is applied and verified on MOOSII, with one caveat: 059 is applied
@@ -1404,6 +1406,36 @@ Main track:
   **UNDO:** `DROP FUNCTION IF EXISTS public.create_questionnaire_atom(jsonb);` and revert the
   handler to its four inserts. No rows written.
 
+- **133 — `create_questionnaire_atom` also writes PER-ANSWER ACTIONS (and `points`)** —
+  **DRAFT, PENDING on both projects.**
+  BOTH PROJECTS, schema only, no rows, **REVIEW REQUIRED** (it replaces a live function the
+  WORKING scored generator also calls). The check-in generator needs its actions inside the atom:
+  132 covers the questionnaire, questions, answers and the routing rule, but
+  `questionnaire_answer_actions` sat OUTSIDE it — and a check-in's routing IS those rows, with
+  128's guard firing on their `track_id` / `tag_id`. Without this, the check-in generator would be
+  back where `generate_questionnaire` started on 2026-11-30: a questionnaire written, then a
+  refusal on a later statement leaving it behind.
+  Two ADDITIVE payload keys (`questions[].answers[].actions[]`, `questionnaire.points`); the
+  returned jsonb gains `actions_written`; a payload with neither behaves exactly as under 132.
+  Action payloads are policed by the table's own `qaa_payload_matches_type` CHECK rather than
+  re-implemented, so there is ONE definition of a valid action.
+  ⚠ **`points`.** The column is nullable `DEFAULT 7` and the scored generator does not send it,
+  so it has always stored 7 BY DEFAULT. This function now NAMES the column, and a named column
+  passing NULL does **not** fall back to its default — that would store NULL, which the payout
+  trigger reads as "use `user_configurations.moosi_to_add`" (111). Hence `coalesce(payload, 7)`,
+  plus a PRE-CHECK that **asserts the column default is still `'7'::smallint`**: if anyone changes
+  it, the apply fails loudly instead of quietly diverging. A scored questionnaire's stored value is
+  therefore identical before and after, and the VERIFY proves it.
+  **md5-guarded on 132's EXACT body** `98693859182288f5b4a5430a5b7e8a18` (identical on both
+  projects, confirmed 2026-12-01) — not a substring, which is the trap 118 fell into and 120
+  repaired. `CREATE OR REPLACE` keeps the grants; the VERIFY re-asserts the 094 posture anyway.
+  **VERIFY proves atomicity twice on live data, both rolled back:** a full check-in atom writes its
+  action, produces NO routing rule and defaults `points` to 7; and an action pointing at a
+  nonexistent track is refused and takes the whole atom with it — the 2026-11-30 failure shape,
+  moved to the actions.
+  **UNDO:** restore 132's body verbatim from `migrations/132_create_questionnaire_atom.sql` (it
+  must hash back to `98693859…`) and revert the handler. No rows written.
+
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
   from a file-based prompt to a DB-composed one.
@@ -1412,6 +1444,33 @@ Prompt track:
   prompt row's `system_message` (COVERAGE MAP section).
 - **0008** — `internal_name` in the `lesson` + `coverage_audit` prompts: output_schema gains
   the property (properties + required, OpenAI-strict), system_message gains the two-names rule.
+- **0009** — seed the CHECK-IN generation prompt row (`prompt_type='questionnaire_checkin'`) —
+  *** MOOSII ONLY ***, **DRAFT, PENDING Moosii.** ADDITIVE: `prompts.prompt_type` has NO CHECK, so
+  a new type is a guarded INSERT governed only by `prompts_one_active_per_type`; nothing is
+  rewritten and no hash guard applies (those are for prompt REWRITES, e.g. 083). Full action
+  vocabulary (`add_track`, `add_tag`, `record_milestone`) with the stance rules, the neutral
+  opt-out rule and the "a supplied milestone MUST be recorded by some answer" rule. Output schema
+  in the permissive `responseSchema` form, as 0005. Its VERIFY checks the schema still carries
+  `stance`, `target_id` and the three-value `action_type` enum, and that the SCORED row is
+  untouched. **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'questionnaire_checkin';`
+- **0010** — the same row for FINANCIAL — *** FINANCIAL ONLY ***,
+  **APPLIED financial (2026-12-01).** Same output schema, DIFFERENT prompt, for a MEASURED reason:
+  financial has **ZERO milestones, ZERO tags and ZERO `track_tag_map` rows** (read-only check
+  2026-12-01; also 0 children, 7 tracks all `live`). `record_milestone` and `add_tag` are therefore
+  not merely unused there but **UNUSABLE**, and a prompt teaching them would teach the model to
+  emit actions the validator must refuse, burning retries. This prompt teaches **`add_track` only**
+  and says so; it also carries the no-amounts rule (invariant 12 — facts are banded tokens, never
+  amounts). Its **PRE-CHECK asserts the zero-milestones/zero-tags premise** rather than trusting it,
+  so if financial ever grows either, the apply fails and tells you to rewrite the prompt first.
+  Financial 2026-12-01: apply OK — `0010 PRE-CHECK ok on domain financial (0 milestones, 0 tags —
+  add_track only)` → `INSERT 0 1` → `0010 VERIFY ok: financial questionnaire_checkin seeded
+  (add_track only), scored row untouched`. Post-apply read-only: `questionnaire_checkin` active,
+  `system_message` md5 `4a1765660372f404d5cc073518ac115a` (2660 chars), teaches add_track only
+  (`add_track AND NOTHING ELSE` present, `record_milestone: ONLY on` **absent**), no-amounts rule
+  present, schema carries `stance[0]='affirmative'`, `action_type[0]='add_track'` and `target_id`;
+  **exactly one active row per prompt_type across all 9 types**; `create_questionnaire_atom` still
+  132's body `98693859182288f5b4a5430a5b7e8a18` (133 deliberately NOT applied).
+  **UNDO:** `DELETE FROM prompts WHERE prompt_type = 'questionnaire_checkin';`
 ## Why this matters
 - A file existing here does **not** prove it was applied — confirm against the live
   schema, not the folder listing.
