@@ -154,7 +154,17 @@ export async function generateQuiz(opts: {
     .eq("seg_id", seg_id)
     .order("sequence", { ascending: true });
   if (cardsErr) throw new Error(`Failed to load sub_segments for seg ${seg_id}: ${cardsErr.message}`);
-  if (!cards || cards.length === 0) throw new Error(`No cards found for segment ${seg_id} — generate content first`);
+  // Plain language, and no raw segment id: this surfaces in the CMS, and the id is already in
+  // the error's `unit` ref ("quiz:<seg_id>") for anyone debugging. In a track batch this case is
+  // now unreachable for a greenfield segment — content and quiz run as ONE sequential task, and
+  // a failed content unit SKIPS its quiz with reason `content_failed` rather than letting it die
+  // here (generateTrackContent.ts, pairUnits).
+  if (!cards || cards.length === 0) {
+    throw new Error(
+      "This segment has no content cards yet, so there is nothing to write a quiz about. " +
+      "Generate the segment's content first, then the quiz."
+    );
+  }
 
   // Step 2 — load lesson_id (needed for quiz_questions FK)
   const { data: segment, error: segErr } = await supabase

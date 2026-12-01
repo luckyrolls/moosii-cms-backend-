@@ -1804,6 +1804,7 @@ work. (Approved = segment `seg_status='complete'`; quiz = all
 | `resume` | a dead run in this lineage already regenerated this unit |
 | `activity` | **quiz only (slice A2):** the lesson is `kind = 'activity'`. An activity never gets a quiz — there is nothing to test. Its CONTENT is still generated |
 | `not_editorially_approved` | **image batch only (slice A2), and only when `only_editorially_approved: true`:** the lesson still has cards awaiting editorial |
+| `content_failed` | **RUNTIME, not plan time (2026-11-30):** this segment's content unit failed in this run, so its paired quiz was NOT attempted. It would have died with "no cards" and buried the real error |
 
 Precedence is fixed: `published` → `archived` → (`activity` / `not_editorially_approved`) →
 `approved_images` → `approved_content` → `resume`.
@@ -1812,10 +1813,23 @@ into the lesson.
 `approved_images` deliberately outranks `approved_content` so the report names the loss that cannot
 be undone by re-approving.
 
-**Units.** A unit = a segment; content and quiz are INDEPENDENT units, each
-success/failure recorded separately. One unit failing NEVER fails the batch. Content
-lands PENDING exactly as single-unit generation (`seg_status → 'pending'`); quiz rows
-insert `answer_status='pending'`. Bounded concurrency (`BATCH_CONCURRENCY`, default 2).
+**Units, and how they are SCHEDULED.** A unit = a segment's content, or its quiz; each
+success/failure is recorded separately and one unit failing NEVER fails the batch. Content lands
+PENDING exactly as single-unit generation (`seg_status → 'pending'`); quiz rows insert
+`answer_status='pending'`. Bounded concurrency (`BATCH_CONCURRENCY`, default 2).
+
+⚠ **A segment that needs BOTH content and a quiz is ONE sequential task** (fixed 2026-11-30).
+They used to be independent queue entries, so with concurrency ≥ 2 a greenfield segment's quiz
+could start before its cards existed and failed with *"No cards found for segment …"* — the first
+real batch (Adoption, quizzes on) came back 7/7 content succeeded, **5/7 quizzes failed** exactly
+that way. Content now runs, then the quiz, inside one task; a segment that ALREADY has cards keeps
+its own quiz-only unit, and paired tasks are queued before quiz-only ones. Reporting is unchanged:
+`total` still counts content and quiz separately, and both still appear in `per_lesson`.
+
+**If the content half fails, the quiz is SKIPPED, not failed** — reason `content_failed`, so the
+run reports the ONE real error instead of a second, misleading "no cards" failure.
+`skipped_by_reason` is therefore the only field a RUN can add to after planning;
+`done + failed + skipped_by_reason.content_failed` accounts for every planned unit.
 Provenance: every unit logs to `ai_generation_log` with `correlation_id = the batch
 job.id` — the whole run is one query.
 

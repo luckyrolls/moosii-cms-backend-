@@ -55,6 +55,57 @@ type Input = {
 
 export type Unit = { type: "content" | "quiz"; seg_id: string; ref: string; lesson_id: string };
 
+// ---------------------------------------------------------------------------
+// SCHEDULING (2026-11-30 defect fix). A unit is still a unit for reporting, but the QUEUE
+// holds TASKS, and a segment that needs BOTH content and a quiz is ONE task that runs them in
+// sequence.
+//
+// THE BUG: content and quiz were independent queue entries, so with BATCH_CONCURRENCY >= 2 the
+// quiz for a greenfield segment could start before its cards existed and died with
+// "No cards found for segment … — generate content first". First real batch (Adoption, 7
+// lessons, quizzes on): 7/7 content succeeded, 5/7 quizzes failed exactly that way.
+//
+// Pairing them is a SCHEDULING change only — the same two runUnit calls, adjacent and
+// sequential instead of racing. Nothing about generation changes, and both halves still
+// succeed or fail visibly in their own right (the brief's requirement), which is why this is
+// not expressed as `generate_segment_content`'s `generate_quiz: true`: that path awaits the
+// quiz bare inside the content call (generateSegmentContent.ts:344-346), so a quiz failure
+// would be reported as a CONTENT failure, and it passes `isRegen: false` where the batch's
+// quiz units use `isRegen: true`.
+// ---------------------------------------------------------------------------
+
+export type Task =
+  | { kind: "content"; unit: Unit }
+  | { kind: "quiz"; unit: Unit }
+  | { kind: "content_then_quiz"; content: Unit; quiz: Unit };
+
+/**
+ * PURE. Pair each segment's content unit with its quiz unit; leave quiz-only units (segments
+ * that already have cards) and content-only units alone. Paired tasks come first, then the
+ * quiz-only ones, so a greenfield track does its writing before its testing.
+ */
+export function pairUnits(plan: Unit[]): Task[] {
+  const quizBySeg = new Map<string, Unit>();
+  for (const u of plan) if (u.type === "quiz") quizBySeg.set(u.seg_id, u);
+
+  const paired = new Set<string>();
+  const tasks: Task[] = [];
+  for (const u of plan) {
+    if (u.type !== "content") continue;
+    const quiz = quizBySeg.get(u.seg_id);
+    if (quiz) {
+      tasks.push({ kind: "content_then_quiz", content: u, quiz });
+      paired.add(u.seg_id);
+    } else {
+      tasks.push({ kind: "content", unit: u });
+    }
+  }
+  for (const u of plan) {
+    if (u.type === "quiz" && !paired.has(u.seg_id)) tasks.push({ kind: "quiz", unit: u });
+  }
+  return tasks;
+}
+
 export type BatchResult = {
   status: "running" | "succeeded" | "completed_with_errors";
   total: number;
@@ -95,6 +146,8 @@ export type ContentPlan = {
   // SLICE A2 — the records the per-lesson report and the preview are built from.
   lessons: LessonRow[];
   skipped: SkippedUnit[];
+  /** The queue the executor runs: content+quiz for one segment is ONE sequential task. */
+  tasks: Task[];
 };
 
 export async function planTrackContent(
@@ -266,6 +319,7 @@ export async function planTrackContent(
     skipped_by_reason,
     lessons: lessonRows,
     skipped: skippedUnits,
+    tasks: pairUnits(plan),
   };
 }
 
@@ -343,11 +397,13 @@ export async function executeTrackContent(
     current_unit: null, errors: [],
     per_lesson: [], usage: null,
   };
+  // Skips the RUN adds, as opposed to the plan: today only a quiz whose content failed.
+  const runtimeSkips: SkippedUnit[] = [];
   const rebuildPerLesson = () => {
     result.per_lesson = buildPerLesson({
       lessons: planned.lessons,
       planned: plannedUnits,
-      skipped: planned.skipped,
+      skipped: [...planned.skipped, ...runtimeSkips],
       outcomes,
       errors: result.errors,
     });
@@ -359,27 +415,62 @@ export async function executeTrackContent(
   };
   await writeProgress();
 
-  const queue = [...plan];
+  // ONE logical unit: run it, record its own outcome, report progress. Returns whether it
+  // succeeded, which is what decides a paired quiz's fate.
+  const runOne = async (unit: Unit): Promise<boolean> => {
+    result.current_unit = unit.ref;
+    await writeProgress();
+    let ok = false;
+    try {
+      await runUnit(unit, tone_id, jobId);
+      result.done++;
+      outcomes.set(unit.ref, "done");
+      ok = true;
+    } catch (e) {
+      result.failed++;
+      outcomes.set(unit.ref, "failed");
+      result.errors.push({ unit: unit.ref, message: e instanceof Error ? e.message : String(e) });
+    }
+    rebuildPerLesson();
+    await writeProgress();
+    return ok;
+  };
+
+  const queue = [...planned.tasks];
   const worker = async () => {
     for (;;) {
-      const unit = queue.shift();
-      if (!unit) return;
-      result.current_unit = unit.ref;
-      await writeProgress();
-      try {
-        await runUnit(unit, tone_id, jobId);
-        result.done++;
-        outcomes.set(unit.ref, "done");
-      } catch (e) {
-        result.failed++;
-        outcomes.set(unit.ref, "failed");
-        result.errors.push({ unit: unit.ref, message: e instanceof Error ? e.message : String(e) });
+      const task = queue.shift();
+      if (!task) return;
+
+      if (task.kind === "content_then_quiz") {
+        // SEQUENTIAL, in this order, in one task: the cards must exist before the quiz reads
+        // them. Both halves are reported separately.
+        const contentOk = await runOne(task.content);
+        if (contentOk) {
+          await runOne(task.quiz);
+        } else {
+          // The quiz is NOT attempted: it would fail with "no cards" and bury the real error.
+          // Recorded as a SKIP with its own reason, so the report says why rather than showing
+          // a second, misleading failure.
+          runtimeSkips.push({
+            kind: "quiz",
+            ref: task.quiz.ref,
+            lesson_id: task.quiz.lesson_id,
+            reason: "content_failed",
+          });
+          result.skipped_by_reason.content_failed++;
+          rebuildPerLesson();
+          await writeProgress();
+        }
+        continue;
       }
-      rebuildPerLesson();
-      await writeProgress();
+
+      await runOne(task.unit);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, plan.length) }, worker));
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, planned.tasks.length) }, worker)
+  );
 
   result.current_unit = null;
   result.status = result.failed > 0 ? "completed_with_errors" : "succeeded";

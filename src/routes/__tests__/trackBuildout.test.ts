@@ -107,7 +107,7 @@ test("preview: a valid query reaches the planners, and a dead database is a clea
 // ---------------------------------------------------------------------------
 
 test("content run: per_lesson carries planned/done/failed and the errors, per lesson", async () => {
-  const { executeTrackContent } = await import("../../jobs/handlers/generateTrackContent");
+  const { executeTrackContent, pairUnits } = await import("../../jobs/handlers/generateTrackContent");
   const planned = {
     plan: [
       { type: "content" as const, seg_id: "s1", ref: "content:s1", lesson_id: "L1" },
@@ -117,7 +117,7 @@ test("content run: per_lesson carries planned/done/failed and the errors, per le
     skipped_approved: 1,
     skipped_by_reason: {
       published: 0, archived: 0, approved_images: 1, approved_content: 0,
-      resume: 0, no_content: 0, activity: 1, not_editorially_approved: 0,
+      resume: 0, no_content: 0, activity: 1, not_editorially_approved: 0, content_failed: 0,
     },
     lessons: [
       { lesson_id: "L1", lesson_name: "One", kind: "lesson" as const, is_published: false, archived: false },
@@ -128,7 +128,10 @@ test("content run: per_lesson carries planned/done/failed and the errors, per le
       { kind: "content" as const, ref: "content:s9", lesson_id: "L3", reason: "approved_images" as const },
       { kind: "quiz" as const, ref: "quiz:s9", lesson_id: "L3", reason: "activity" as const },
     ],
+    // s1 needs BOTH, so it is ONE sequential task (2026-11-30 fix); s2 is content only.
+    tasks: [] as ReturnType<typeof pairUnits>,
   };
+  planned.tasks = pairUnits(planned.plan);
 
   const result = await executeTrackContent("job-1", planned, "tone-1", async (unit) => {
     if (unit.ref === "content:s2") throw new Error("model said no");
@@ -167,7 +170,7 @@ test("image run: per_lesson reports image_calls, and tokens stay null on this ba
     skipped_no_content: 1,
     skipped_by_reason: {
       published: 0, archived: 0, approved_images: 0, approved_content: 0,
-      resume: 0, no_content: 1, activity: 0, not_editorially_approved: 2,
+      resume: 0, no_content: 1, activity: 0, not_editorially_approved: 2, content_failed: 0,
     },
     lessons: [
       { lesson_id: "L1", lesson_name: "One", kind: "lesson" as const, is_published: false, archived: false },
@@ -209,4 +212,141 @@ test("image handler: only_editorially_approved must be a boolean", async () => {
       } as never),
     /only_editorially_approved must be a boolean/
   );
+});
+
+// ---------------------------------------------------------------------------
+// The 2026-11-30 ordering defect: a greenfield segment's quiz ran before its cards existed.
+// ---------------------------------------------------------------------------
+
+const unit = (type: "content" | "quiz", seg: string, lesson = "L1") => ({
+  type,
+  seg_id: seg,
+  ref: `${type}:${seg}`,
+  lesson_id: lesson,
+});
+
+test("pairUnits: a segment needing BOTH becomes ONE sequential task", async () => {
+  const { pairUnits } = await import("../../jobs/handlers/generateTrackContent");
+  const tasks = pairUnits([unit("content", "s1"), unit("quiz", "s1")]);
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].kind, "content_then_quiz");
+  if (tasks[0].kind === "content_then_quiz") {
+    assert.equal(tasks[0].content.ref, "content:s1");
+    assert.equal(tasks[0].quiz.ref, "quiz:s1");
+  }
+});
+
+test("pairUnits: a quiz-only segment stays its own task (it already has cards)", async () => {
+  const { pairUnits } = await import("../../jobs/handlers/generateTrackContent");
+  const tasks = pairUnits([unit("quiz", "s2")]);
+  assert.deepEqual(tasks.map((x) => x.kind), ["quiz"]);
+});
+
+test("pairUnits: content-only, paired and quiz-only mix, paired first", async () => {
+  const { pairUnits } = await import("../../jobs/handlers/generateTrackContent");
+  const tasks = pairUnits([
+    unit("content", "s1"), unit("quiz", "s1"),   // greenfield: paired
+    unit("content", "s2"),                        // content only
+    unit("quiz", "s3"),                           // has cards already
+  ]);
+  assert.deepEqual(tasks.map((x) => x.kind), ["content_then_quiz", "content", "quiz"]);
+  // every planned unit is scheduled exactly once
+  const refs = tasks.flatMap((x) => (x.kind === "content_then_quiz" ? [x.content.ref, x.quiz.ref] : [x.unit.ref]));
+  assert.deepEqual(refs.sort(), ["content:s1", "content:s2", "quiz:s1", "quiz:s3"]);
+});
+
+// A greenfield plan: every segment needs content AND a quiz. The fake runUnit refuses a quiz
+// whose content has not run yet — exactly what generateQuiz does when a segment has no cards —
+// so if the scheduling regressed, these tests fail the way the live batch did.
+const greenfieldPlan = (segs: string[]) => ({
+  plan: segs.flatMap((s) => [unit("content", s, `L-${s}`), unit("quiz", s, `L-${s}`)]),
+  skipped_approved: 0,
+  skipped_by_reason: {
+    published: 0, archived: 0, approved_images: 0, approved_content: 0, resume: 0,
+    no_content: 0, activity: 0, not_editorially_approved: 0, content_failed: 0,
+  },
+  lessons: segs.map((s) => ({
+    lesson_id: `L-${s}`, lesson_name: `Lesson ${s}`, kind: "lesson" as const,
+    is_published: false, archived: false,
+  })),
+  skipped: [],
+  tasks: [] as any[],
+});
+
+test("greenfield track, quizzes on, concurrency >= 2: EVERY quiz succeeds", async () => {
+  const { executeTrackContent, pairUnits } = await import("../../jobs/handlers/generateTrackContent");
+  const segs = ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];   // the Adoption shape: 7 lessons
+  const planned = greenfieldPlan(segs);
+  planned.tasks = pairUnits(planned.plan);
+
+  const cards = new Set<string>();
+  const order: string[] = [];
+  const result = await executeTrackContent("job-green", planned as never, "tone-1", async (u) => {
+    order.push(u.ref);
+    // interleave, so a racing scheduler really would hit the bug
+    await new Promise((r) => setTimeout(r, u.type === "content" ? 4 : 1));
+    if (u.type === "content") { cards.add(u.seg_id); return; }
+    if (!cards.has(u.seg_id)) {
+      throw new Error("This segment has no content cards yet, so there is nothing to write a quiz about.");
+    }
+  });
+
+  assert.equal(result.total, 14, "7 content + 7 quiz units are still counted separately");
+  assert.equal(result.done, 14);
+  assert.equal(result.failed, 0, `quizzes must not race their content: ${JSON.stringify(result.errors)}`);
+  assert.equal(result.status, "succeeded");
+  // and the order proves it: each quiz comes after ITS content
+  for (const s of segs) {
+    assert.ok(order.indexOf(`content:${s}`) < order.indexOf(`quiz:${s}`), `quiz:${s} ran too early`);
+  }
+  // both halves are visible per lesson
+  const row = result.per_lesson.find((r) => r.lesson_id === "L-s1")!;
+  assert.deepEqual(row.planned_by_kind, { content: 1, quiz: 1, image: 0 });
+  assert.equal(row.done, 2);
+});
+
+test("a content failure SKIPS that segment's quiz with reason content_failed", async () => {
+  const { executeTrackContent, pairUnits } = await import("../../jobs/handlers/generateTrackContent");
+  const planned = greenfieldPlan(["s1", "s2"]);
+  planned.tasks = pairUnits(planned.plan);
+
+  const attempted: string[] = [];
+  const result = await executeTrackContent("job-fail", planned as never, "tone-1", async (u) => {
+    attempted.push(u.ref);
+    if (u.ref === "content:s1") throw new Error("the model refused");
+  });
+
+  // s1: content failed, quiz never attempted. s2: both ran.
+  assert.deepEqual(attempted.sort(), ["content:s1", "content:s2", "quiz:s2"]);
+  assert.equal(result.failed, 1);
+  assert.equal(result.done, 2);
+  assert.equal(result.skipped_by_reason.content_failed, 1);
+  assert.equal(result.status, "completed_with_errors");
+
+  // the ONE error is the real one — no second, misleading "no cards" failure
+  assert.deepEqual(result.errors, [{ unit: "content:s1", message: "the model refused" }]);
+
+  const s1 = result.per_lesson.find((r) => r.lesson_id === "L-s1")!;
+  assert.equal(s1.failed, 1);
+  assert.deepEqual(s1.skipped, { content_failed: 1 });
+  // done + failed + runtime skips account for every planned unit
+  assert.equal(result.done + result.failed + result.skipped_by_reason.content_failed, result.total);
+});
+
+test("a quiz-only segment is unaffected by another segment's content failure", async () => {
+  const { executeTrackContent, pairUnits } = await import("../../jobs/handlers/generateTrackContent");
+  const planned = greenfieldPlan(["s1"]);
+  planned.plan.push(unit("quiz", "s9", "L-s9"));
+  planned.lessons.push({
+    lesson_id: "L-s9", lesson_name: "Lesson s9", kind: "lesson" as const,
+    is_published: false, archived: false,
+  });
+  planned.tasks = pairUnits(planned.plan);
+
+  const result = await executeTrackContent("job-mixed", planned as never, "tone-1", async (u) => {
+    if (u.ref === "content:s1") throw new Error("boom");
+  });
+  assert.equal(result.done, 1, "quiz:s9 still ran");
+  assert.equal(result.failed, 1);
+  assert.equal(result.skipped_by_reason.content_failed, 1);
 });

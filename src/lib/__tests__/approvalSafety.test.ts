@@ -12,6 +12,7 @@ import {
   trackExcludedFromBatch,
   lessonGateFor,
   SKIP_REASONS,
+  RUNTIME_SKIP_REASONS,
   type ReviewState,
 } from "../approvalSafety";
 
@@ -316,7 +317,7 @@ test("tallySkips: every reason is present even at zero", () => {
   const t = tallySkips(["published", "published", "approved_images", null]);
   assert.deepEqual(t, {
     published: 2, archived: 0, approved_images: 1, approved_content: 0, resume: 0,
-    no_content: 0, activity: 0, not_editorially_approved: 0,
+    no_content: 0, activity: 0, not_editorially_approved: 0, content_failed: 0,
   });
   // Every reason in the union must be in the tally, or a batch loses a skip silently.
   assert.deepEqual(Object.keys(t).sort(), [...SKIP_REASONS].sort());
@@ -468,4 +469,17 @@ test("lessonGateFor: kind comes straight from lessons.kind, defaulting to lesson
   assert.equal(k("lesson"), "lesson");
   assert.equal(k(null), "lesson");
   assert.equal(k(undefined), "lesson");
+});
+
+test("content_failed is a RUNTIME reason — the planner never produces it", () => {
+  // The plan decides every other reason; this one is added by the executor when a segment's
+  // content unit fails and its paired quiz is therefore not attempted.
+  assert.deepEqual([...RUNTIME_SKIP_REASONS], ["content_failed"]);
+  assert.ok(SKIP_REASONS.includes("content_failed"));
+  for (const mode of ["fill_missing", "replace"] as const) {
+    for (const s of [seg(), seg({ has_content: true }), seg({ content_approved: true })]) {
+      assert.notEqual(contentSkipReason(s, mode).skip, "content_failed");
+    }
+    assert.notEqual(quizSkipReason(qseg(), mode).skip, "content_failed");
+  }
 });

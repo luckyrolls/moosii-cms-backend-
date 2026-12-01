@@ -83,13 +83,21 @@ export type SkipReason =
   | "resume"           // a dead run in this lineage already regenerated this unit
   | "no_content"       // images only: nothing to illustrate yet
   | "activity"         // quiz only: an activity never gets a quiz (slice A2, structural)
-  | "not_editorially_approved"; // images only, when only_editorially_approved is asked for
+  | "not_editorially_approved" // images only, when only_editorially_approved is asked for
+  | "content_failed";  // RUNTIME, quiz only: the segment's content unit failed in this run
 
 /** Every reason, in report order. A new reason MUST be added here or a tally loses it. */
 export const SKIP_REASONS: readonly SkipReason[] = [
   "published", "archived", "approved_images", "approved_content",
-  "resume", "no_content", "activity", "not_editorially_approved",
+  "resume", "no_content", "activity", "not_editorially_approved", "content_failed",
 ] as const;
+
+/**
+ * Reasons a RUN can add, as opposed to the plan. `content_failed` is the only one: a quiz
+ * whose segment's content unit failed in the same run is never attempted, because it would
+ * fail with "no cards" and bury the real error. Everything else is decided at plan time.
+ */
+export const RUNTIME_SKIP_REASONS: readonly SkipReason[] = ["content_failed"] as const;
 
 export type BatchMode = "fill_missing" | "replace";
 
