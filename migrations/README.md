@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 136** (main);
+(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 137** (main);
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1570,7 +1570,7 @@ Main track:
   any `'stopped'` rows, or the re-add refuses — re-add the four-value CHECK, then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS stop_requested_at;`
 - **137 — admit the `onward` domain: widen the domain CHECK; onward BLOCKS published edits** —
-  **APPLIED financial (2026-12-02) · PENDING Moosii.** REVIEW REQUIRED (DROP/ADD CHECK + function
+  **APPLIED financial (2026-12-02) · APPLIED Moosii (2026-12-02).** REVIEW REQUIRED (DROP/ADD CHECK + function
   replace). FINANCIAL then MOOSII; onward inherits it through the post-137 dump and never runs it
   by hand.
   Financial 2026-12-02 (go from Mark; identity confirmed: pooler user = financial's ref,
@@ -1583,6 +1583,16 @@ Main track:
   `financial`); guard body `b5e30823…`, still SECURITY DEFINER, `search_path=public`, owner and
   ACL unchanged; 5 triggers; 13 lessons / 10 published, untouched. No types regen (no column or
   table change).
+  Moosii 2026-12-02 (second go from Mark; identity confirmed: pooler user = Moosii's ref,
+  system_identifier 7481590244898220655, domain moosii, PG 15.8; file = HEAD): apply OK —
+  `137 PRE-CHECK ok: domain=moosii, guard body=ca26e28a0a0fb88b641485f6a0b5d961, check=064` →
+  `ALTER TABLE` x2, `COMMENT`, `CREATE FUNCTION`, `COMMENT` → `137 VERIFY ok: body
+  b5e3082372d185a5d34b68748500bee9, branch-only diff from 086, 5 triggers, CHECK widened and
+  validated` → `COMMIT`. Post-apply read-only: identical to financial — three-value constraint,
+  validated; other constraints and all five `app_settings` rows unchanged (domain still `moosii`,
+  so the guard still returns early: WARN, as before); guard body `b5e30823…` with owner, ACL,
+  SECURITY DEFINER and `search_path` unchanged; 5 triggers; 204 lessons / 7 published. No types
+  regen. **A Moosii schema dump taken from now on is the one onward's bootstrap accepts.**
   **(a)** `app_settings_domain_valid` (064) → `value IN ('moosii','financial','onward')`, DROP + ADD in
   one transaction under the same name; ADD re-validates the existing rows (one domain row per
   project — both pass). **(b)** `content_edit_policy_guard()` (086's body) with ONE changed
