@@ -13,7 +13,7 @@ file as-is (CLAUDE.md "Migrations").
 |---|---|---|
 | 1 | Mark | **Review and go for 137** (`migrations/137_onward_domain.sql`, REVIEW REQUIRED). |
 | 2 | Seat | Apply 137 to **financial**, report; on a second go, to **Moosii**, report. Record both in `migrations/README.md`. Push the backend code (already committed). It is inert on moosii/financial. |
-| 3 | Mark | **Create the Supabase project** `moosii-onward` in **us-east-1** (the same region as the others), on the same org/plan decision you take for cost. Note the **project ref** (the 20 letters in `https://<ref>.supabase.co`), the anon key, the service-role key and the DB connection string. |
+| 3 | Mark | **Create the Supabase project** `moosii-onward` in **us-east-1** (the same region as the others), in a **separate FREE Supabase org**, not the Moosii org (Mark, 2026-12-02; saves ~$10/mo). See "Free-tier project" below for what that costs us. Note the **project ref** (the 20 letters in `https://<ref>.supabase.co`), the anon key, the service-role key and the DB connection string. |
 | 4 | Mark | **Extensions:** leave the defaults a new project ships with (pgcrypto, uuid-ossp, pg_stat_statements, supabase_vault, pg_graphql). Moosii's `public` schema depends on none of the others (checked 2026-12-02: column defaults use only `gen_random_uuid`, `now`, `auth.uid`). **Do NOT enable** `pg_cron` or `pg_net` (nothing is scheduled on onward), or `pgjwt` / `pgsodium` (Moosii legacy). |
 | 5 | Mark | **Auth settings** (none of this is in a dump):<br>• **Providers → Email:** enabled; **"Allow new users to sign up" OFF** (internal tool; the CMS also calls `signInWithOtp` with `shouldCreateUser: false`); **Email OTP length 6**.<br>• **Email Templates → Magic Link:** the body must show the code, because the CMS signs in by typing a 6-digit code (`verifyOtp`, `moosii-cms` `src/auth/LoginScreen.tsx`). Use `{{ .Token }}`, e.g. *"Your Onward CMS sign-in code is **{{ .Token }}**. It expires in one hour."*, and no link. Do the same in **Confirm signup** and **Invite user** if you use them.<br>• **URL Configuration:** Site URL = the onward CMS origin; add it to Redirect URLs (and `http://localhost:5173` if you run the CMS locally against onward).<br>• **SMTP:** the default sender is fine for one user (it has a low hourly cap). Copy Moosii's custom SMTP only if you hit it. |
 | 6 | Mark | Put the onward connection string in local `.env` as **`ONWARD_DB_URL`** (never committed). Tell the seat. |
@@ -28,6 +28,19 @@ file as-is (CLAUDE.md "Migrations").
 | 15 | CMS seat | Add the `onward` domain config to moosii-cms (`DomainKey`, `subject: 'self'`). Until then the CMS refuses an onward backend. |
 | 16 | Mark | **Render static site** for the onward CMS with `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` = onward's (the **anon** key, never service-role) and the backend URL = the onward service. Put its origin into the backend's `ALLOWED_ORIGINS` (step 13) and Supabase's Site/Redirect URLs (step 5). |
 | 17 | Mark + Seat | **Smoke test:** sign in with a code; open each admin screen; create a track and a lesson by hand; upload an image (an `image_assets` row with onward's URL appears); editorial-approve works; **publish is refused** (403 `publish_not_permitted`); editing a published lesson would be blocked (137, D2). |
+
+## Free-tier project (decided 2026-12-02)
+
+`moosii-onward` lives in its own **free** Supabase org, not the paid Moosii org. That's acceptable
+for slice 1 (one author, draft content, no consumers), with two known costs:
+- **It pauses after about a week with no activity.** A paused project refuses connections: the
+  onward backend cannot read `app_settings` and **exits at boot** (`src/lib/domainCheck.ts`), and
+  the CMS cannot sign in. Restore it from the Supabase dashboard; the data survives a pause.
+- **No backups.** Anything authored on onward exists only in that project. If losing it would
+  matter, take a manual `pg_dump` (schema + data) of onward before stepping away for long.
+
+**Move the project to the paid org before a clinician approves real content on onward, or before
+any reader or app points at it.**
 
 ## Onward backend env (Render, step 13)
 
