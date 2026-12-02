@@ -28,6 +28,25 @@ anon is revoked by 099 (tourniquet); authenticated still has full access, RLS st
 **What:** caller sweep per table (backend-only vs CMS-direct vs app), then RLS on: no policy for
 backend-only; admin policy for CMS-direct; signed-in read for `topics`. Drop the `_MM_unused` and dedupe leftovers.
 
+### `new_user_tracks` still names the EMPTY July tracks, not the ones holding content
+**Why:** `new_user_tracks` is the "every member gets it" default arm of the plan — CROSS JOINed in
+`user_active_tracks_for_user` (`037:59`, `045:50`, `074:167`, `119:177`) and filtered on archival
+only. Migration 128's backfill swept Michelle's seven July-2026 "Typ Dev" tracks into `legacy` +
+archived, and the default-arm list still points at those shells. Where a track was **revived** the
+wiring is right (Fine Motor `9f15b0ff`, 32 lessons; Safety `8a295f49`, 16 — both in the list).
+Where a **new** track was created instead, the content is orphaned from the arm: `b27a8728` Gross
+Motor (16 lessons, images complete) and `3caf78fa` Speech & Language (16 lessons) are NOT in
+`new_user_tracks`, while the empty `3e2203cc` Gross Motor still is. That is 32 lessons that reach
+nobody through the default arm. Found 2026-12-02 while applying 139. Harmless today only because
+no real users exist (invariant 3) — it is a silent wiring error, not a visible failure.
+**What:** decide the rule first — either keep reviving originals (which keeps Michelle's
+spreadsheet hyperlinks resolving, since they carry the old ids) or accept new rows and reconcile
+the list. Then one Moosii migration to repoint/add the `new_user_tracks` rows for the tracks that
+actually hold content, and drop the entries for shells that stay empty. Of the ten legacy entries,
+nine are archived (so inert) and one — Sleep `e76d8561` — is now live and unarchived by 139,
+awaiting its import. There is no backend route and no CMS surface for this table today, so a
+migration is the only path; worth asking whether it needs a CMS surface at all.
+
 ### Revoke anon on the two `renumber_track_*` functions (hygiene)
 Left over from the `FINDINGS-rpc-grants.md` audit after 094/095 closed the real holes (095 applied both
 projects 2026-09-26). Both are guarded by `is_admin()`, so anon EXECUTE is inert; revoke anon, keep

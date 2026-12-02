@@ -22,7 +22,11 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 137** (main);
+(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 139** (main);
+⚠ **Moosii has a GAP: 139 is applied, 138 is committed but NOT applied.** The two are
+independent one-off data fixes on different tracks — 138 deletes the legacy Speech track, 139
+unarchived the legacy Sleep track — so the out-of-order apply is safe. **138 and 139 are both
+Moosii-only** and never run on financial or onward;
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1569,6 +1573,47 @@ Main track:
   **UNDO:** `ALTER TABLE public.jobs DROP CONSTRAINT jobs_status_check;` then — **after** failing
   any `'stopped'` rows, or the re-add refuses — re-add the four-value CHECK, then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS stop_requested_at;`
+- **138 — delete the legacy `Speech & Language | Typical Dev` track (767a1d87)** —
+  **MOOSII ONLY · COMMITTED, NOT APPLIED (draft).** REVIEW REQUIRED: three row DELETEs, no DDL,
+  not reversible as the same row. 128's backfill swept this empty shell into `legacy` + archived;
+  the real Speech curriculum is now `3caf78fa` (16 lessons, imported 2026-12-02). A manual delete
+  failed on two references — `questionnaire_answer_actions` 8bd49863 (RESTRICT; `add_track` on the
+  unpublished `crawling` questionnaire be4def92) and `new_user_tracks` 30c43a4c (NO ACTION) — both
+  of which it removes first. PRE-CHECK matches id AND name, re-measures 0 lessons / 0 `user_tracks`
+  / 0 `questionnaire_responses_tracks`, pins both dependents by id, sweeps EVERY FK targeting
+  `tracks` for any other reference, and requires the replacement track to exist with lessons.
+  Dry-run of the PRE-CHECK alone against live Moosii inside `BEGIN TRANSACTION READ ONLY` passed.
+  **Consequence accepted by Mark:** removing the `new_user_tracks` row takes Speech out of the
+  default arm of every plan, and `3caf78fa` is NOT added — see 139's entry for the same gap.
+  **UNDO:** none for the row identity; the full column values are in the file header, and an
+  explicit id on re-insert restores the FK graph.
+- **139 — unarchive `Sleep | Typical Dev` (e76d8561) so it shows in the live catalog** —
+  **MOOSII ONLY · APPLIED Moosii (2026-12-02).** One row, one column: `archived_at` → NULL.
+  128 archived it with the rest of Michelle's July "Typ Dev" set; on 2026-12-02 22:44:08 Mark set
+  `test_group = 'live'` directly in Supabase but left `archived_at` set, and the CMS lists filter
+  on `archived_at IS NULL`, not on the group — a live track that was still archived, so it never
+  appeared. `set_track_group` could no longer fix it: the branch that clears `archived_at`
+  (128:691-695) needs the row to be `legacy` AND archived, and the manual edit had already made it
+  `live`, so the call would fall to 128:697 and set only the group. Hence the direct guarded UPDATE.
+  Moosii 2026-12-02 (go from Mark; identity confirmed: `current_user` = postgres, system_identifier
+  7481590244898220655, domain moosii, PG 15.8; file = HEAD): apply OK —
+  `139 PRE-CHECK ok: domain=moosii, track=e76d8561 (Sleep | Typical Dev) test_group=live,
+  archived_at=2026-11-20 12:14:40.895004+00, mode_archived=false, 0 lessons` → `UPDATE 1` →
+  `139 VERIFY ok: live and unarchived, 1 audit row (actor_role service), still in
+  new_user_tracks, still 0 lessons` → `COMMIT`. Post-apply read-only: `live`, `archived_at` NULL,
+  `mode_archived` false, 0 lessons, present in `new_user_tracks`; `content_approvals` gained
+  exactly one row — `unarchive`, actor_id NULL, actor_role `service`, 22:50:22. No types regen
+  (no column or table change).
+  Two triggers fired as intended: `tracks_mode_archived_sync` (no-op, flag already false) and
+  `archive_guard`, whose own comment permits a no-JWT call and records it as `service` — so the
+  audit says `service`, not Mark; the CMS Unarchive button would have attributed it to him.
+  ⚠ **`new_user_tracks` drift, the real finding here.** That table is the "every member gets it"
+  default arm (CROSS JOINed in `user_active_tracks_for_user`: 037:59, 045:50, 074:167, 119:177) and
+  it still names the EMPTY July originals. The two tracks rebuilt as NEW rows carry content that
+  reaches nobody through that arm: `b27a8728` Gross Motor (16 lessons) and `3caf78fa` Speech
+  (16 lessons) are absent from it, while the revived originals (Fine Motor 32, Safety 16) are
+  wired correctly. Reconciling that list against the tracks that actually hold content is unscheduled
+  work — see `docs/backlog.md`.
 - **137 — admit the `onward` domain: widen the domain CHECK; onward BLOCKS published edits** —
   **APPLIED financial (2026-12-02) · APPLIED Moosii (2026-12-02).** REVIEW REQUIRED (DROP/ADD CHECK + function
   replace). FINANCIAL then MOOSII; onward inherits it through the post-137 dump and never runs it
