@@ -8,7 +8,7 @@
 import { supabase } from "../supabase";
 import { classifyDomainReadError, compareDomainToDatabase } from "./domainCheck";
 
-export const DOMAINS = ["moosii", "financial"] as const;
+export const DOMAINS = ["moosii", "financial", "onward"] as const;
 export type Domain = (typeof DOMAINS)[number];
 
 function isDomain(value: string): value is Domain {

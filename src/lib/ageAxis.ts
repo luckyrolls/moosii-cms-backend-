@@ -2,7 +2,7 @@
 // Pure (no env, no DB) so it can be unit-tested; callers pass DOMAIN in.
 //
 // Moosii content is keyed to the child's age in months. Financial content has no age axis at all
-// (decision D-C1, 2026-09-16): its lessons carry NULL ages and the MLP treats NULL bounds as
+// (decision D-C1, 2026-09-16), and neither has onward (D5, 2026-12-02): its lessons carry NULL ages and the MLP treats NULL bounds as
 // open-ended. A coverage audit on financial therefore runs WITHOUT a span — no "Age span to cover"
 // line in the prompt, no age band in the map — and it ignores a span the caller sends anyway (the
 // CMS sends the no-gate 0–1200 for a hidden field), so a meaningless "0–1200 months" never reaches
@@ -12,8 +12,11 @@
 // validate-and-exit-at-import (which would kill a test runner).
 import type { Domain } from "./domain";
 
+// Only Moosii is keyed to a child's age. Financial (D-C1) and onward (life after cancer, decision D5
+// 2026-12-02) have no age axis — an allow-list of ONE, so a future domain defaults to no age axis
+// rather than silently inheriting Moosii's "months" span.
 export function domainHasAgeAxis(domain: Domain): boolean {
-  return domain !== "financial";
+  return domain === "moosii";
 }
 
 export type AgeSpanResolution =

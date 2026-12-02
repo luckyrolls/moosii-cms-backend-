@@ -1,0 +1,61 @@
+# Onward stand-up (slice 1: authoring only)
+
+`onward` (life after cancer) is the third deployment: its own Supabase project `moosii-onward`, its
+own Render backend, its own CMS. Slice 1 is authoring only: no app, no reader, no MLP, and
+**generation off** (D4: no provider keys and no prompt rows). Background and evidence:
+`docs/FINDINGS-cancer-backend.md`. Decisions D1–D8 (Mark, 2026-12-02) are cited inline.
+
+**Who:** **Mark** = a dashboard step (Supabase, Render). **Seat** = the backend Claude seat (psql,
+repo). Every write to a database is a seat step that needs Mark's go first, and runs a committed
+file as-is (CLAUDE.md "Migrations").
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Mark | **Review and go for 137** (`migrations/137_onward_domain.sql`, REVIEW REQUIRED). |
+| 2 | Seat | Apply 137 to **financial**, report; on a second go, to **Moosii**, report. Record both in `migrations/README.md`. Push the backend code (already committed). It is inert on moosii/financial. |
+| 3 | Mark | **Create the Supabase project** `moosii-onward` in **us-east-1** (the same region as the others), on the same org/plan decision you take for cost. Note the **project ref** (the 20 letters in `https://<ref>.supabase.co`), the anon key, the service-role key and the DB connection string. |
+| 4 | Mark | **Extensions:** leave the defaults a new project ships with (pgcrypto, uuid-ossp, pg_stat_statements, supabase_vault, pg_graphql). Moosii's `public` schema depends on none of the others (checked 2026-12-02: column defaults use only `gen_random_uuid`, `now`, `auth.uid`). **Do NOT enable** `pg_cron` or `pg_net` (nothing is scheduled on onward), or `pgjwt` / `pgsodium` (Moosii legacy). |
+| 5 | Mark | **Auth settings** (none of this is in a dump):<br>• **Providers → Email:** enabled; **"Allow new users to sign up" OFF** (internal tool; the CMS also calls `signInWithOtp` with `shouldCreateUser: false`); **Email OTP length 6**.<br>• **Email Templates → Magic Link:** the body must show the code, because the CMS signs in by typing a 6-digit code (`verifyOtp`, `moosii-cms` `src/auth/LoginScreen.tsx`). Use `{{ .Token }}`, e.g. *"Your Onward CMS sign-in code is **{{ .Token }}**. It expires in one hour."*, and no link. Do the same in **Confirm signup** and **Invite user** if you use them.<br>• **URL Configuration:** Site URL = the onward CMS origin; add it to Redirect URLs (and `http://localhost:5173` if you run the CMS locally against onward).<br>• **SMTP:** the default sender is fine for one user (it has a low hourly cap). Copy Moosii's custom SMTP only if you hit it. |
+| 6 | Mark | Put the onward connection string in local `.env` as **`ONWARD_DB_URL`** (never committed). Tell the seat. |
+| 7 | Seat | **Confirm the connection** reaches onward (the `postgres.<ref>` user, `system_identifier`, an EMPTY `app_settings`). Read-only. |
+| 8 | Seat | **Re-dump Moosii AFTER 137** (read-only on Moosii): `pg_dump --schema-only --schema=public` **with privileges** (not `--no-privileges`: RLS policies, column grants and function REVOKEs ride on it), optionally `--exclude-table` the backup tables (`_segment_dedupe_backup`, `user_mlp_bs_backup`, `user_mlp_v2`, `repair_130_snapshot`). A dump taken before 137 will be refused by step 10's PRE-CHECK. |
+| 9 | Seat | On Mark's go, **restore the dump into onward**. Then run a read-only catalog diff against Moosii (function body md5s, `pg_policies`, column and routine privileges, triggers) and report. |
+| 10 | Seat | On Mark's go: **`migrations/onward/000_bootstrap.sql`** with `-v onward_ref=<ref>`. Adds the auth and storage triggers, rebuilds `sync_image_assets_from_storage` for onward's URL, creates the `lessons` bucket, and seeds `app_settings.domain = 'onward'`, `consts` and the `live` catalog mode. No prompt rows, no cron, no Vault. Then run its rolled-back trigger check (at the foot of the file). |
+| 11 | Mark | **Create your onward account:** Authentication → Users → **Add user** (your email, "auto confirm"). The trigger creates your `user` row with no capabilities. Send the seat your onward **auth uid**. |
+| 12 | Seat | On Mark's go: **`migrations/onward/001_mark_admin.sql`** with `-v mark_uid=<uid>`. Makes you `super_admin` with editorial review, `can_approve_clinical = false` and `can_publish = false` (D1). VERIFY asserts zero clinical approvers and zero publishers. Record onward's high-water in `migrations/README.md`. |
+| 13 | Mark | **Render backend** (D7): new Web Service `moosii-onward-backend` from this repo, branch `master`, **Starter** instance, build `npm install && npm run build`, start `npm start`. Env vars below. |
+| 14 | Seat | **Verify the backend:** `GET /version` → `domain: "onward"`; boot log has no `[domain] … not set` warning; one generation job fails cleanly (`OPENAI_API_KEY is not set` / no prompt row) and the service stays up. |
+| 15 | CMS seat | Add the `onward` domain config to moosii-cms (`DomainKey`, `subject: 'self'`). Until then the CMS refuses an onward backend. |
+| 16 | Mark | **Render static site** for the onward CMS with `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` = onward's (the **anon** key, never service-role) and the backend URL = the onward service. Put its origin into the backend's `ALLOWED_ORIGINS` (step 13) and Supabase's Site/Redirect URLs (step 5). |
+| 17 | Mark + Seat | **Smoke test:** sign in with a code; open each admin screen; create a track and a lesson by hand; upload an image (an `image_assets` row with onward's URL appears); editorial-approve works; **publish is refused** (403 `publish_not_permitted`); editing a published lesson would be blocked (137, D2). |
+
+## Onward backend env (Render, step 13)
+
+| Var | Value |
+|---|---|
+| `DOMAIN` | `onward` |
+| `SUPABASE_URL` | `https://<onward ref>.supabase.co`, the **bare origin**. With `/rest/v1` appended, boot exits. |
+| `SUPABASE_SERVICE_ROLE_KEY` | onward's service-role key (Render only, never in the repo or the CMS) |
+| `INTERNAL_API_KEY` | a NEW random value for this service (`openssl rand -hex 32`); keep a copy as `ONWARD_INTERNAL_API_KEY` in local `.env` if you want to call its `/jobs` from a laptop |
+| `ALLOWED_ORIGINS` | the onward CMS origin (comma-separated; add `http://localhost:5173` for local CMS dev) |
+
+**Leave unset (on purpose):**
+- `OPENAI_API_KEY`, `GEMINI_API_KEY`, `PROMPT_WRITER`, `IMAGE_GENERATOR`, `QUESTIONNAIRE_WRITER`,
+  `CLASSIFY_WRITER`, `REVIEW_WRITER`. This is half of the generation-off fence (D4). The backend
+  boots without them, and every generation job fails cleanly with "… is not set". The other half
+  is that onward has no prompt rows.
+- `FACTS_API_KEY`, `MX_*`, `DEMO_ACCESS_CODE`: financial only. Facts and demo routes 404 on onward.
+- No CRON key and no Resend key: nothing in the backend reads either (the email digest is not built).
+
+## What onward behaves like (code, after this slice)
+
+- **No age axis** (D5): `domainHasAgeAxis` is true only for `moosii` (`src/lib/ageAxis.ts`).
+- **Published content is edit-BLOCKED**, like financial (D2, migration 137).
+- **Nothing is publishable through the backend** (D1). The known direct-PostgREST gaps (any admin
+  can write `sub_segments.review_state` and `questionnaire.is_published`) are recorded in
+  `docs/FINDINGS-cancer-backend.md` §6. They are harmless while nothing reads onward content, and
+  must be closed before an onward reader or app exists.
+- **Image prompts:** onward has no `prompts/image/onward/` folder, so it would fall back to Moosii's.
+  That's moot while generation is off, and is slice 2's job.
+- **Future shared migrations** must accept `onward` in their domain pre-check and are applied
+  financial → onward → Moosii (`migrations/README.md`).

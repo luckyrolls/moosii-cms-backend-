@@ -62,15 +62,21 @@ generation have been ported and are delivered.
   **no auth**. Reports the commit the running instance is on — `source:"render"`
   (from `RENDER_GIT_COMMIT`) in prod, `source:"git"` locally. Answers "what's
   deployed?" without opening the Render dashboard.
-- **Domain — DELIVERED:** `domain: "moosii" | "financial"` on `GET /version`, from the
+- **Domain — DELIVERED:** `domain: "moosii" | "financial" | "onward"` on `GET /version`, from the
   **required** `DOMAIN` env (`src/lib/domain.ts`). Validated at boot against that enum
   with **no default** — unset or unknown → the process exits with a clear message, so a
   mislabelled deploy fails on Render (the previous deploy stays live) rather than running.
   One codebase, one Supabase project per domain. The CMS reads `domain` at bootstrap and
   must **fail loud** if it is missing or differs from its own build-time domain — a CMS
   pointed at the wrong backend must never silently edit the other domain's content. Adding
-  a domain = add it to the enum here AND in `src/lib/domain.ts`. Set `DOMAIN` on every
+  a domain = add it to the enum here AND in `src/lib/domain.ts` AND to the database CHECK
+  `app_settings_domain_valid` (064, widened for `onward` by 137). Set `DOMAIN` on every
   Render service before deploying this change.
+  **`onward`** (life after cancer, added 2026-12-02): its own Supabase project and Render service.
+  Slice 1 is authoring only — no app, no reader, generation off (no provider keys, no prompt
+  rows; every generation job fails cleanly). No age axis (`src/lib/ageAxis.ts`, D5); published
+  content is edit-BLOCKED like financial (137). Facts and demo routes 404 there, as on Moosii.
+  Stand-up: `docs/onward-standup.md`.
 
 ---
 
@@ -2345,7 +2351,8 @@ input: { track_id, min_child_age?, max_child_age?, author_instructions? }
   // existing lessons' [min,max] is the FALLBACK when the span is omitted; the span is
   // REQUIRED when the track has zero lessons (tracks carry no age range column to derive from).
   // `age_span_used` in the result reports which span was applied.
-  // NO AGE AXIS (DOMAIN=financial, since 2026-09-18, src/lib/ageAxis.ts): the span is never
+  // NO AGE AXIS (DOMAIN=financial since 2026-09-18, and DOMAIN=onward since 2026-12-02 — only
+  // moosii has one, src/lib/ageAxis.ts): the span is never
   // required and a supplied one is IGNORED (the CMS sends 0/1200 for its hidden field); the
   // prompt gets no "Age span to cover" line and maps coverage by subtopic only; the result
   // carries age_span_used: null and track.min_age/max_age: null, and financial's prompt (089)

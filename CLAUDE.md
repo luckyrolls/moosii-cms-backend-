@@ -5,8 +5,9 @@ The content-generation backend for Moosii's CMS (phase 2). Moosii is a parenting
 education mobile app; this backend powers the internal admin tool that creates and
 approves the content the app delivers, plus a few app-facing routes (MLP recompute,
 update classification) and, on the financial deployment, a partner facts intake.
-One codebase serves TWO deployments — `moosii` and `financial` — each with its own
-Render service and its own Supabase project (see invariant 4).
+One codebase serves THREE deployments — `moosii`, `financial` and `onward` (life after cancer;
+authoring-only, generation off, from 2026-12-02) — each with its own Render service and its own
+Supabase project (see invariant 4). Onward's stand-up: `docs/onward-standup.md`.
 
 It is an INTERNAL ADMIN TOOL: ~3 trusted users, desktop, not a public product.
 Priorities, in order: fast to build, easy to maintain, easy to debug. Scale,
@@ -27,8 +28,8 @@ fixed: one line of rule, one line of file/line evidence.
    → `prompts.card_positions_block_id`: `src/jobs/handlers/generateSegmentContent.ts:314`, `regenSegmentContent.ts:127`, reviewer `{{card_positions}}` `reviewLesson.ts:107-121`; renumber `src/routes/subSegments.ts:153` (DELETE).
 3. **No real users exist** — prefer structural safety (constraints/FKs/NOT NULL) over behavioral rules; wipe-and-rebuild usually beats careful migration. App free text stays gated: no real parents until clinical sign-off (invariant 11).
    → `migrations/045_archive_exclude_tracks_active_set.sql` ("no live users exist yet"); `ON DELETE RESTRICT` in 038/040 (raises **23503** — verified on PG 17, 2026-09-12; 038's header still says 23001 and is wrong).
-4. **Shared infra breaks the OTHER consumer — and the OTHER project.** Within a project the CMS and app share one Supabase; across deployments one codebase + one schema serve moosii AND financial. `DOMAIN` env must equal that database's `app_settings.domain` row or the backend exits at boot. Name the second consumer and the second project before calling an auth/RLS/schema/LLM-provider change done.
-   → `src/lib/domain.ts:44` + `src/lib/domainCheck.ts:42` (FATAL mismatch); migration 064; `src/llm/index.ts:24` `providerForModel`; `migrations/037_user_active_tracks_fn.sql` (fn + view "must stay in sync").
+4. **Shared infra breaks the OTHER consumer — and the OTHER project.** Within a project the CMS and app share one Supabase; across deployments one codebase + one schema serve moosii, financial AND onward. `DOMAIN` env must equal that database's `app_settings.domain` row or the backend exits at boot. Name the second consumer and the other projects before calling an auth/RLS/schema/LLM-provider change done.
+   → `src/lib/domain.ts:44` + `src/lib/domainCheck.ts:42` (FATAL mismatch); migrations 064 + 137 (domain CHECK); `src/llm/index.ts:24` `providerForModel`; `migrations/037_user_active_tracks_fn.sql` (fn + view "must stay in sync").
 5. **Image purge traps** — remove the storage object BEFORE deleting `image_assets` (else the storage-delete trigger raises P0001); and cascade fires on DELETE, not UPDATE, so an in-place card UPDATE must explicitly clear that card's `content_images` and `content_findings`.
    → `src/storage/purgeImages.ts:11-20`; `src/jobs/handlers/regenSegmentContent.ts:251-260`.
 6. **Archival is DERIVED, never stamped** — a lesson is archived if `lessons.archived_at IS NOT NULL` OR its track's is; archiving a track does not bulk-update lessons. Archive/unarchive touches no review state.
@@ -58,12 +59,13 @@ is code the developer owns and can read, version, and debug. This is non-negotia
 - **Brief types.** *Investigate / propose* → report with file:line, change nothing. *GO / BUILD-NOW*
   → build to the stated DoD. Decisions Mark states in a brief are settled — don't re-litigate them.
 - **Commit locally and HOLD** unless told to push. A push to `master` deploys Render, so it is
-  Mark's call. Report per project (financial / Moosii) whenever a change touches both.
+  Mark's call. Report per project (financial / onward / Moosii) whenever a change touches more than one.
 - **Run `npm test` before every commit that touches `src/` or `prompts/`; a red suite blocks the commit.**
 - **Which key reaches which service** (local `.env`): `INTERNAL_API_KEY` is the LOCAL dev server's
   `/jobs` key (neither Render service accepts it — checked 2026-09-28); `FINANCIAL_INTERNAL_API_KEY` →
   financial service `/jobs` (moosii-financial-backend.onrender.com); there is no local key for the Moosii
-  service's `/jobs`; `MOOSII_DB_URL` / `FINANCIAL_DB_URL` → each project's Postgres.
+  service's `/jobs`; `MOOSII_DB_URL` / `FINANCIAL_DB_URL` / `ONWARD_DB_URL` (once the project exists)
+  → each project's Postgres.
 - **Verify against live Moosii without writing data**: dry runs (`persist=false, apply=false` on
   `/classify-update`), and SQL wrapped in `BEGIN TRANSACTION READ ONLY; … ROLLBACK;`. Do not
   create test rows in Moosii to exercise a path; if the needed data doesn't exist, say so and use
@@ -78,10 +80,12 @@ is code the developer owns and can read, version, and debug. This is non-negotia
 ## Stack
 - Express + TypeScript, deployed on Render (paid Starter tier — must stay warm, not
   the free spin-down tier, because in-process jobs would be orphaned on sleep).
-- Supabase: Postgres (data) + Storage (image files). Two projects: **Moosii** (live catalog,
-  PG 15) and **financial** (PG 17, built from a Moosii schema dump). Financial's content, prompt
+- Supabase: Postgres (data) + Storage (image files). Three projects: **Moosii** (live catalog,
+  PG 15), **financial** (PG 17, built from a Moosii schema dump) and **onward** (planned: a
+  post-137 Moosii schema dump + `migrations/onward/000`–`001`). Financial's content, prompt
   rows and admin/demo users come only from FINANCIAL ONLY migrations (084–089 onward); a schema
-  dump never carries them, and it has no source documents yet. The backend uses the SERVICE-ROLE
+  dump never carries them, and it has no source documents yet. Onward deliberately has NO prompt
+  rows (generation off until slice 2). The backend uses the SERVICE-ROLE
   key and intentionally bypasses RLS.
 - Build: `npm install && npm run build`; start: `npm start`; tests: `npm test` (new test files
   must be added to the `test` script in `package.json`). Render injects PORT.
@@ -295,10 +299,10 @@ Every AI API call is logged to `ai_generation_log` (migration 005) via `logAiCal
 
 ## Migrations
 - **Apply gate.** A migration file is committed as **DRAFT (pending apply)**. Claude applies it
-  with `psql` (`FINANCIAL_DB_URL` / `MOOSII_DB_URL`) **only after Mark's go for that batch**:
-  FINANCIAL first — confirm the project identity, then pre-check, migration, verification per
-  file, stop on any failure — then a report; MOOSII only after a second go, same steps, same
-  report. Each project's apply is recorded in its reconciliation entry + high-water, in its own
+  with `psql` (`FINANCIAL_DB_URL` / `ONWARD_DB_URL` / `MOOSII_DB_URL`) **only after Mark's go for
+  that batch**, in the order **FINANCIAL → ONWARD → MOOSII** (onward once it exists): confirm the
+  project identity, then pre-check, migration, verification per file, stop on any failure — then a
+  report; each later project only after its own go, same steps, same report. Each project's apply is recorded in its reconciliation entry + high-water, in its own
   commit. If Mark applies by hand in the SQL editor, the entry flips only on his confirmation.
   Never apply without a go; never assume an apply from a file existing.
 - **An apply is the ONLY sanctioned write to a live database** (Mark, 2026-11-18). What runs is the
@@ -310,9 +314,11 @@ Every AI API call is logged to `ai_generation_log` (migration 005) via `logAiCal
   `pg_control_system().system_identifier` and `app_settings.domain`. Non-apply sessions are
   read-only. (A local PG 17 service also listens on 5432 — it is not Supabase.)
 - **Project-scoped files say so.** A migration that belongs to one project only (data seeds,
-  prompt rows) carries `*** MOOSII ONLY ***` / FINANCIAL ONLY in its header and a pre-check on
-  `app_settings.domain`. A schema dump carries objects, not rows: seeds never reach the other
-  project by themselves.
+  prompt rows) carries `*** MOOSII ONLY ***` / FINANCIAL ONLY / `*** ONWARD ONLY ***` in its header
+  and a pre-check on `app_settings.domain`. A schema dump carries objects, not rows: seeds never
+  reach the other projects by themselves. **A shared migration's domain pre-check must accept
+  `onward`** (every one from 109 to 136 RAISEs on it), and a per-domain branch must say what onward
+  gets rather than letting it fall into an ELSE.
 - **Test before the first apply** on a throwaway local PG 17 cluster restored from a schema-only
   dump of Moosii (stub `anon`/`authenticated`/`service_role`/`authenticator` roles; `auth.uid()` /
   `auth.role()` copied from live). Harnesses: `docs/drafts/rls-078/`, `docs/drafts/facts-v1/local-test/`.

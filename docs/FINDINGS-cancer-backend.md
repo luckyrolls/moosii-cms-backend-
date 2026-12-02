@@ -11,6 +11,17 @@ so nothing here comes from the workbook. Slice 1 does not need it.
 
 Naming: `onward` is the identifier in config, DB values, service names and URLs. Doc names keep "cancer".
 
+**Decisions taken (Mark, 2026-12-02), built in the slice-1 backend commit:**
+- D1: on onward, Mark has `can_publish = false` and `can_approve_clinical = false` (`migrations/onward/001`).
+- D2: published content is edit-BLOCKED on onward (137).
+- D4: generation is off via no keys and no prompt rows.
+- D5: the age axis applies to moosii only.
+- D7: onward gets its own Starter service.
+- D8: the workbook is at `docs/cancer/`.
+
+Steps in order: `docs/onward-standup.md`. Still open: Q3 (`consts` values — 000 copies Moosii's) and
+Q4 (whether financial + onward share one go; until decided, each project gets its own).
+
 ---
 
 ## Slice 1 stand-up

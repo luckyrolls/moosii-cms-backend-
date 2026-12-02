@@ -4,9 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { domainHasAgeAxis, resolveCoverageAgeSpan } from "../ageAxis";
 
-test("moosii has an age axis; financial does not", () => {
+test("moosii has an age axis; financial and onward do not (D5)", () => {
   assert.equal(domainHasAgeAxis("moosii"), true);
   assert.equal(domainHasAgeAxis("financial"), false);
+  assert.equal(domainHasAgeAxis("onward"), false);
 });
 
 test("no age axis → no span, even with no lessons and nothing supplied (the financial failure)", () => {

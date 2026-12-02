@@ -33,7 +33,12 @@ Every migration 008..068 is applied and verified on MOOSII, with one caveat: 059
 but has no file in the repo (see its entry). The **financial** project was built from a schema
 dump of Moosii (confirmed 2026-09-12), so it carries the same schema through 068, and its
 `app_settings.domain` is set to `'financial'`. ⚠ **From 069 the high-water is tracked PER PROJECT**
-— financial and Moosii — per the apply-order rule under "Applying a new migration".)
+— financial and Moosii — per the apply-order rule under "Applying a new migration".
+**THIRD PROJECT — onward (life after cancer), from 2026-12-02:** not yet created. It will be built
+from a schema-only dump of Moosii taken AFTER **137** is applied there, then bootstrapped by the
+ONWARD-ONLY files in `migrations/onward/` (000, 001 — their own track, see "Onward track" below).
+Its high-water starts at Moosii's at the moment of the dump (137 or later) and is tracked per
+project from then on: **onward — (not created)**.)
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1564,6 +1569,35 @@ Main track:
   **UNDO:** `ALTER TABLE public.jobs DROP CONSTRAINT jobs_status_check;` then — **after** failing
   any `'stopped'` rows, or the re-add refuses — re-add the four-value CHECK, then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS stop_requested_at;`
+- **137 — admit the `onward` domain: widen the domain CHECK; onward BLOCKS published edits** —
+  **DRAFT (pending apply) · REVIEW REQUIRED** (DROP/ADD CHECK + function replace). FINANCIAL then
+  MOOSII; onward inherits it through the post-137 dump and never runs it by hand.
+  **(a)** `app_settings_domain_valid` (064) → `value IN ('moosii','financial','onward')`, DROP + ADD in
+  one transaction under the same name; ADD re-validates the existing rows (one domain row per
+  project — both pass). **(b)** `content_edit_policy_guard()` (086's body) with ONE changed
+  condition — `IS DISTINCT FROM 'financial'` → `IS DISTINCT FROM 'financial' AND IS DISTINCT FROM
+  'onward'` (D2, Mark 2026-12-02), which keeps an unseeded DB returning early exactly as before.
+  Exact-md5 guarded: body `ca26e28a0a0fb88b641485f6a0b5d961` (086, live on both 2026-12-02) →
+  `b5e3082372d185a5d34b68748500bee9` (137). VERIFY proves the diff is the branch alone (swapping
+  it back reproduces 086's hash), the five triggers, the truth table (moosii/NULL warn,
+  financial/onward block) and the validated CHECK. **Rows affected: 0.**
+  **UNDO:** the commented block at the foot of the file (restores 064's CHECK and 086's body; refuses
+  to run on the onward project).
+
+Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` parameters):
+- **onward/000 — bootstrap a fresh onward project** — **DRAFT (pending apply).** Run once on a NEW
+  project restored from a post-137 Moosii schema dump. Adds what a dump does not carry (the onward
+  equivalent of financial's 087 + 088 + 128's seed): the three `auth.users` triggers; the three
+  `storage.objects` triggers; `sync_image_assets_from_storage` rebuilt from the dumped body with
+  ONLY the project ref swapped for the `onward_ref` parameter; the `lessons` bucket; seed rows
+  `app_settings ('domain','onward')`, `consts` (Moosii's values), `catalog_mode_switches` mode
+  `live`. NO prompt rows (generation off, D4), no cron, no Vault — VERIFY asserts all three empty.
+  PRE-CHECK refuses unless `app_settings` is empty (or already onward), the schema is 136+137, the
+  ref is not Moosii's or financial's, and the five trigger-function bodies are the known ones.
+- **onward/001 — Mark's CMS profile** — **DRAFT (pending apply).** After Mark's onward auth
+  account exists (`mark_uid` parameter): `super_admin`, `can_review_editorial = true`,
+  `can_approve_clinical = false`, `can_publish = false` (D1). VERIFY asserts zero clinical
+  approvers and zero publishers on the whole project.
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
@@ -1673,11 +1707,16 @@ Prompt track:
 3. **Claude applies the batch to FINANCIAL** with `psql` (`FINANCIAL_DB_URL` in `.env`), per file:
    PRE-CHECK → the migration (`-v ON_ERROR_STOP=1`) → VERIFICATION. Any failure stops the batch
    there. Claude first confirms the connection reaches the right project (the `postgres.<ref>`
-   user and `pg_control_system().system_identifier`), then reports the per-file results.
-4. **Mark gives a second go; Claude repeats the batch on MOOSII** (`MOOSII_DB_URL`) and reports.
-5. Each project's apply is recorded in its reconciliation entry
-   (`APPLIED financial (date) · APPLIED moosii (date)`) and the high-water, in its own commit.
-6. After the MOOSII apply, if the schema changed, regenerate `src/types/database.types.ts` — the
+   user, `pg_control_system().system_identifier` and `app_settings.domain`), then reports the
+   per-file results.
+4. **Once the onward project exists: Mark gives a go; Claude repeats the batch on ONWARD**
+   (`ONWARD_DB_URL`) and reports. (Whether financial and onward may share one go is an open
+   question for Mark — until he says so, each project gets its own.)
+5. **Mark gives a go; Claude repeats the batch on MOOSII** (`MOOSII_DB_URL`) and reports.
+6. Each project's apply is recorded in its reconciliation entry
+   (`APPLIED financial (date) · APPLIED onward (date) · APPLIED moosii (date)`) and the
+   high-water, in its own commit.
+7. After the MOOSII apply, if the schema changed, regenerate `src/types/database.types.ts` — the
    types come from Moosii (`SUPABASE_URL`) — and drop any temporary `(supabase as any)` bridge.
 
 Mark may still apply a file by hand in the SQL editor; the entry then flips only on his
@@ -1686,12 +1725,21 @@ confirmation that he ran it.
 Migrations are written idempotent where practical (`IF NOT EXISTS`,
 `ON CONFLICT DO NOTHING`, `CREATE OR REPLACE`) so a re-run is safe.
 
-### RULE: from migration 069, apply to the FINANCIAL project first, then Moosii
-There are two Supabase projects — **financial** and **Moosii** — sharing one schema. From
-**069 onward, every migration is applied to the financial project FIRST, then to Moosii.**
-Run the file's PRE-CHECK and VERIFICATION on financial, confirm it is clean, and only then
-repeat the whole file on Moosii. **A defect found on financial stops the Moosii apply** until
-the file is fixed.
+### RULE: apply FINANCIAL first, then ONWARD, then MOOSII
+There are **three** Supabase projects — **financial**, **onward** and **Moosii** — sharing one
+schema (onward from 2026-12-02, once it exists). From **069** every migration went to financial
+FIRST, then Moosii; once onward exists, **every shared migration goes financial → onward → Moosii.**
+Run the file's PRE-CHECK and VERIFICATION on each, confirm it is clean, and only then move to the
+next. **A defect found on financial or onward stops the later applies** until the file is fixed.
+Until the onward project exists, the order is simply financial → Moosii.
+
+**Domain guards in new migrations must accept `onward`.** Every shared migration from 109 on opens
+with a pre-check that RAISEs unless `app_settings.domain` is moosii or financial. A new shared file
+must list `onward` too, or it refuses to run on the onward project. Per-domain DATA files say which
+project they belong to (`*** FINANCIAL ONLY ***`, `*** MOOSII ONLY ***`, `*** ONWARD ONLY ***`)
+and pre-check that domain. A per-domain branch in a function body must say what onward gets — an
+`ELSE` that silently means "Moosii behaviour" is how 128's backfill would have run Moosii's track
+ids on onward.
 
 **Why this order.** Financial has no live content or users yet; Moosii has the published
 catalog and real traffic. A migration defect should surface where it cannot hurt anyone. This
@@ -1758,7 +1806,10 @@ index build **outside** the editor — via `psql` or a session with autocommit �
 explicitly in the file header, rather than leaving a keyword in a file someone will paste
 into the editor.
 
-## Checklist: a project built from a schema dump (e.g. financial)
+## Checklist: a project built from a schema dump (e.g. financial, onward)
+For onward the database half of this list is one file, `migrations/onward/000_bootstrap.sql`, and
+the whole order (dashboard and seat steps) is `docs/onward-standup.md`.
+
 A `pg_dump --schema=public` carries **objects in `public`, not rows and not project settings**. A
 project built that way (financial, 2026-09) starts with the schema and nothing else. Walk this list
 against the source project before anyone signs in. Four of these were hit on financial on
