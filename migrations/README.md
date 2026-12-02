@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 136 · Moosii 136** (main);
+(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 136** (main);
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1570,8 +1570,19 @@ Main track:
   any `'stopped'` rows, or the re-add refuses — re-add the four-value CHECK, then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS stop_requested_at;`
 - **137 — admit the `onward` domain: widen the domain CHECK; onward BLOCKS published edits** —
-  **DRAFT (pending apply) · REVIEW REQUIRED** (DROP/ADD CHECK + function replace). FINANCIAL then
-  MOOSII; onward inherits it through the post-137 dump and never runs it by hand.
+  **APPLIED financial (2026-12-02) · PENDING Moosii.** REVIEW REQUIRED (DROP/ADD CHECK + function
+  replace). FINANCIAL then MOOSII; onward inherits it through the post-137 dump and never runs it
+  by hand.
+  Financial 2026-12-02 (go from Mark; identity confirmed: pooler user = financial's ref,
+  system_identifier 7678069749886157684, domain financial; file = HEAD): apply OK —
+  `137 PRE-CHECK ok: domain=financial, guard body=ca26e28a0a0fb88b641485f6a0b5d961, check=064` →
+  `ALTER TABLE` x2, `COMMENT`, `CREATE FUNCTION`, `COMMENT` → `137 VERIFY ok: body
+  b5e3082372d185a5d34b68748500bee9, branch-only diff from 086, 5 triggers, CHECK widened and
+  validated` → `COMMIT`. Post-apply read-only: the constraint is the three-value form, validated;
+  the other four `app_settings` constraints and all five rows unchanged (domain still
+  `financial`); guard body `b5e30823…`, still SECURITY DEFINER, `search_path=public`, owner and
+  ACL unchanged; 5 triggers; 13 lessons / 10 published, untouched. No types regen (no column or
+  table change).
   **(a)** `app_settings_domain_valid` (064) → `value IN ('moosii','financial','onward')`, DROP + ADD in
   one transaction under the same name; ADD re-validates the existing rows (one domain row per
   project — both pass). **(b)** `content_edit_policy_guard()` (086's body) with ONE changed
