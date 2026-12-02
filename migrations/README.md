@@ -1606,6 +1606,28 @@ Main track:
   to run on the onward project).
 
 Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` parameters):
+- **Schema restore (not a file) — DONE on onward 2026-12-02** (Mark's go). Mark's own `pg_dump` of
+  Moosii after 137 (schema-only, `public`, with privileges, no owners), minus 13 lines that cannot
+  run there (`CREATE SCHEMA public;` and the 12 `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin`),
+  restored with `psql --single-transaction -v ON_ERROR_STOP=1`: exit 0. Onward system_identifier
+  **7709921036448056681**. Structure = Moosii exactly (117 tables all RLS-on, 35 views, 9
+  sequences, 60 functions, 356 policies, 96 triggers; function-body and policy fingerprints equal;
+  137's guard `b5e30823…`; zero rows). **Privileges did NOT match** — see 000a.
+- **onward/000a — make onward's `public` privileges exactly Moosii's** — **DRAFT (pending apply).
+  Run BEFORE 000.** The restore left onward with 1,540 grants Moosii does not have (all to
+  anon/authenticated: 217 table, 1,253 column, 70 function — 26 SECURITY DEFINER functions such as
+  `set_card_review_state` and `reset_test_account` callable with the anon key). Cause: the trap in
+  the checklist below. GENERATED from Moosii's live ACLs (read-only): REVOKE ALL from PUBLIC/anon/
+  authenticated/service_role on all 161 relations and 60 functions, then 598 GRANTs re-creating
+  Moosii's exactly. Fingerprint-guarded: PRE-CHECK requires onward's post-restore
+  `eeb6fcdfceaac226a36e245bb2753fe4` (3,969) or Moosii's `6faaf06b156b801a3bb61f0d37ed8335` (3,226,
+  re-run); VERIFY requires Moosii's. **Tested 2026-12-02 on a throwaway local PG 17** set up with
+  onward's exact default privileges: the same restore reproduced `eeb6fcdf…` byte-for-byte; the
+  file ran clean twice (start → Moosii's fingerprint; re-run no-op); anon lost EXECUTE on
+  `set_card_review_state` / `reset_test_account`, `is_admin` stayed open, PG 17 `MAINTAIN` is gone.
+  What remains anon-executable among SECURITY DEFINER functions is Moosii's own set: 12 trigger
+  functions (not callable via the API) and `renumber_track_priorities` /
+  `renumber_track_priority_order`, kept open on purpose by 094/095 (they raise unless `is_admin()`).
 - **onward/000 — bootstrap a fresh onward project** — **DRAFT (pending apply).** Run once on a NEW
   project restored from a post-137 Moosii schema dump. Adds what a dump does not carry (the onward
   equivalent of financial's 087 + 088 + 128's seed): the three `auth.users` triggers; the three
@@ -1857,6 +1879,15 @@ against the source project before anyone signs in. Four of these were hit on fin
       CMS build's `VITE_SUPABASE_URL` / `VITE_API_BASE_URL` pointing at this project and its backend.
       Since 2026-09-18 the backend refuses to boot if it cannot read `app_settings` for any reason
       other than the table not existing, so a wrong URL or key now fails the deploy.
+
+**Privileges inside `public` (in the dump, but NOT reproduced by a restore — onward/000a):**
+- [ ] **Compare grants after the restore, not just structure.** A Supabase project's default
+      privileges grant ALL on every new `public` object to anon, authenticated and service_role.
+      pg_dump writes ACLs relative to Postgres's built-in default, so the restore never revokes what
+      the target's defaults added: every REVOKE the source got from migrations (094/095/099) is
+      silently undone. Fingerprint the ACLs of both projects (aclexplode over relacl/attacl/proacl
+      for the four grantees; query in onward/000a) and make them equal before anyone holds the anon
+      key. Onward: 1,540 extra grants, fixed by 000a.
 
 **Database, outside `public` (not in the dump; migrations 087/088 fixed these on financial):**
 - [ ] **Triggers on `auth.users`** — `new_user_trigger`, `on_auth_user_verified`, `on_user_update`.
