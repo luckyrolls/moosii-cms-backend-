@@ -1116,9 +1116,61 @@ not 47. A figure of 47 would scare a user out of what is nearly a no-op.
 | `image_projected` | content units × the measured cards-per-segment average — cards THIS run will write, which cannot be counted yet. `0` when there is no measured average, rather than a figure that reads as free |
 | `image` | `image_known + image_projected`; `image_units_are_estimated` stays **true** because half of it is |
 
-`estimate.skipped` carries each planner's `skipped_by_reason`, which on an existing track is most
-of the answer — "0 content units, 40 skipped because they already have content" is the sentence
-that stops a user worrying they are about to regenerate a finished track.
+#### `estimate.skipped` — the exact shape
+
+```json
+"skipped": {
+  "titles":  { "nothing_in_scope": true },
+  "content": { "by_reason": { "published": 6, "archived": 6, "approved_images": 6,
+                              "approved_content": 0, "resume": 0, "no_content": 0,
+                              "activity": 0, "not_editorially_approved": 0,
+                              "content_failed": 0 },
+               "approved": 6 },
+  "images":  { "by_reason": { "published": 17, "archived": 16, "approved_images": 0,
+                              "approved_content": 0, "resume": 0, "no_content": 0,
+                              "activity": 0, "not_editorially_approved": 0,
+                              "content_failed": 0 } }
+}
+```
+
+Real output, Moosii track `2076eb8c` ("New Parents", mode-hidden so the route accepts it),
+2026-12-03, `pipeline: "full"`, read-only.
+
+**One key per stage, named exactly as the stages are named everywhere else** — `titles`,
+`content`, `images` (`stagesFor`, § 2a-pipe). **A key is present only when its stage is in the
+pipeline:** `titles` → `titles` alone; `titles_content` → `titles` + `content`; `full` → all three.
+Absent is not the same as zero — it means that stage is not running.
+
+| key | type | meaning |
+|---|---|---|
+| `titles.nothing_in_scope` | **boolean**, not a tally | `true` when no lesson is in the titles scope, so the stage makes no AI call. The titles stage is one call for the whole track, so a per-reason breakdown would have nothing to break down |
+| `content.by_reason` | `Record<SkipReason, number>` | counts of **units** the content planner refused |
+| `content.approved` | number | `approved_content + approved_images` — a convenience sum of two keys already in `by_reason`, nothing new |
+| `images.by_reason` | `Record<SkipReason, number>` | counts of **image slots** the image planner refused |
+
+`by_reason` **always carries all nine reasons, zeros explicit** (`tallySkips`,
+`src/lib/approvalSafety.ts`), so a reader never has to distinguish "0" from "absent". The nine:
+`published`, `archived`, `approved_images`, `approved_content`, `resume`, `no_content`,
+`activity`, `not_editorially_approved`, `content_failed`.
+
+**⚠ THE NUMBERS ARE UNITS, NOT LESSONS.** Content counts one unit per segment per kind, so three
+published lessons with quizzes on are `published: 6` (3 content + 3 quiz). Images count one per
+**card**, so the same three lessons are `published: 17`. A "N lessons" line built from these will
+over-report.
+
+**⚠ "ALREADY DONE" IS NOT IN `by_reason`.** In `fill_missing` a segment that already has content
+is `{ plan: false, skip: null }` — neither planned nor counted as a skip
+(`contentSkipReason`, `src/lib/approvalSafety.ts:212`); an image slot that already has an image is
+the same (`imageSkipReason`, `:276`). So on an ordinary half-built track `by_reason` is **all
+zeros** while most lessons were left untouched — verified on Moosii `34d08003`
+("Feeding: Bottle Feeding") 2026-12-03: 6 live lessons, 4 already with content, and the dry run
+returns `units.content: 2` with every `by_reason` count at `0`.
+
+A "left alone" figure therefore **cannot** be derived from `skipped`. What `skipped` answers is
+"what did the planner REFUSE, and why" — published, archived, approval-protected. What was simply
+already done shows up only as the GAP between `live_lessons` and `units`, and even that is
+approximate (units are segments, lessons are lessons). `GET /tracks/:id/plan-preview` (§ 2h) is
+the route that reports per-lesson state.
 
 The estimate is **informational and never blocks**: if the basis or a plan cannot be read, the
 pipeline still starts and the response carries `estimate: null` + `estimate_error`.
