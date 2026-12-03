@@ -16,6 +16,7 @@
 
 /** One parsed sheet row, as the CMS sends it. */
 import { isPipelineName, stagesFor, PIPELINES } from "../jobs/pipelineStages";
+import { canonicalInternalName, internalNameKey } from "./importNormalise";
 
 export type ImportLesson = {
   internal_name: string;
@@ -207,22 +208,31 @@ export function validateImportPayload(payload: ImportPayload): ImportValidationE
   payload.lessons.forEach((l, i) => {
     const row = i + 1;
 
-    const name = typeof l?.internal_name === "string" ? l.internal_name.trim() : "";
+    // A row with no usable handle is REFUSED, never defaulted: `internal_name` is the import's
+    // identity, and a row without one cannot be matched on a re-import (it would be created
+    // again every time). Whitespace-only counts as absent.
+    const name = typeof l?.internal_name === "string" ? canonicalInternalName(l.internal_name) : "";
     if (name === "") {
       errors.push({ row, field: "internal_name", message: "internal_name is required (the sheet's Short Title)" });
     } else {
       // Duplicates WITHIN the payload. The database would collapse them silently (the RPC's
       // DISTINCT ON), so N copies of a row would quietly become one — a lost lesson that
       // nobody notices. Refuse instead.
-      const first = seen.get(name.toLowerCase());
+      //
+      // Compared on `internalNameKey`, the SAME key the existence check and 141's unique index
+      // use — so "Tummy Time", "tummy  time" and "Tummy Time " collide here exactly as they
+      // would in the database. Comparing raw-lowercase (as this did before) let a spacing or
+      // curly-apostrophe variant through to become a duplicate row.
+      const key = internalNameKey(name);
+      const first = seen.get(key);
       if (first !== undefined) {
         errors.push({
           row,
           field: "internal_name",
-          message: `"${name}" is already row ${first} of this sheet — internal_name is the import's key and must be unique within it`,
+          message: `"${name}" is already row ${first} of this sheet — internal_name is the import's key and must be unique within it (compared ignoring case, spacing and quote style)`,
         });
       } else {
-        seen.set(name.toLowerCase(), row);
+        seen.set(key, row);
       }
     }
 
@@ -259,6 +269,15 @@ export type ImportPlan = {
  * internal_names the target track already holds (live rows only — an archived lesson does not
  * hold its handle, per 134's predicate and invariant 9).
  *
+ * ⚠ `existing` IS KEYED BY `internalNameKey`, NOT BY THE RAW TITLE — build it with
+ * `indexExistingByKey`. Keying it raw is what let a re-import duplicate a track: a title
+ * differing only in case, internal spacing or quote style missed the lookup and was created
+ * again. The key here, the key in the payload's own duplicate check, and 141's unique index are
+ * all the same function, so the three cannot disagree about what "already there" means.
+ *
+ * The STORED `internal_name` is the canonical form (quotes folded, whitespace tidied, case
+ * preserved) — so what the database holds is what the next import will compare against.
+ *
  * `lesson_name` is seeded from `internal_name` as a PLACEHOLDER, and `description` is left
  * NULL: the titles job writes both, and a wrong-but-plausible description is worse than an
  * obviously empty one. (Note that the DB column defaults to the string 'missing description'
@@ -270,14 +289,22 @@ export function planImport(
 ): ImportPlan {
   const create: ImportRow[] = [];
   const exists: Array<{ internal_name: string; lesson_id: string }> = [];
+  // Rows of THIS payload already planned for creation, so two spacing variants inside one sheet
+  // cannot both be queued. validateImportPayload refuses that case outright, but planImport is
+  // exported and tested on its own, and a planner that can emit a self-conflicting batch is a
+  // trap for the next caller.
+  const planned = new Set<string>();
 
   for (const l of lessons) {
-    const internal_name = l.internal_name.trim();
-    const already = existing.get(internal_name);
+    const internal_name = canonicalInternalName(l.internal_name);
+    const key = internalNameKey(internal_name);
+    const already = existing.get(key);
     if (already) {
       exists.push({ internal_name, lesson_id: already });
       continue;
     }
+    if (planned.has(key)) continue;
+    planned.add(key);
     create.push({
       internal_name,
       lesson_name: internal_name,
@@ -290,4 +317,45 @@ export function planImport(
   }
 
   return { create, exists };
+}
+
+/** The lesson-count block every import response carries, dry run and real alike. */
+export type ImportLessonCounts = {
+  /** The target track's lessons BEFORE this import. A track being created is { live: 0, archived: 0 }. */
+  lessons_before: { live: number; archived: number };
+  /** What this import did, or would do. */
+  created: number;
+  /**
+   * Rows matched to an existing lesson and therefore skipped.
+   *
+   * ⚠ NAMED `exists_matched`, NOT `exists`. The response has carried an `exists` field since the
+   * import shipped and it is an ARRAY of `{ internal_name, lesson_id }` that the live CMS reads.
+   * Adding a NUMBER called `exists` would have silently overwritten it (TypeScript caught it as
+   * TS2783). Responses only grow and existing fields keep their meaning — so the array keeps the
+   * name and the count takes a new one.
+   */
+  exists_matched: number;
+  /** The target track's LIVE lessons after this import. On a dry run, the expected value. */
+  lessons_after: { live: number };
+};
+
+/**
+ * PURE. The counts block, from the before-state and the plan.
+ *
+ * `lessons_after.live` is `before.live + created` — archived rows are untouched by an import, and
+ * a matched row is skipped rather than revived, so neither moves the live count. Stated as
+ * arithmetic in one tested place because the dry run has to PREDICT it and the real run has to
+ * REPORT it, and those two numbers disagreeing is exactly the bug a preview exists to prevent.
+ */
+export function importLessonCounts(args: {
+  before: { live: number; archived: number };
+  created: number;
+  exists: number;
+}): ImportLessonCounts {
+  return {
+    lessons_before: { live: args.before.live, archived: args.before.archived },
+    created: args.created,
+    exists_matched: args.exists,
+    lessons_after: { live: args.before.live + args.created },
+  };
 }

@@ -5,12 +5,16 @@ import { apiError } from "../lib/errors";
 import {
   validateImportPayload,
   planImport,
+  importLessonCounts,
   nameClash,
   isImportGroup,
   IMPORT_GROUPS,
   type ImportPayload,
   type NameClashCandidate,
 } from "../lib/trackImport";
+import { indexExistingByKey } from "../lib/importNormalise";
+import { isTrackNameViolation, isActivePipelineViolation } from "../lib/importConflicts";
+import { findActivePipelineJob } from "../lib/activePipeline";
 import { isPipelineName, stagesFor, pipelineUnitCounts } from "../jobs/pipelineStages";
 import { loadEstimateBasis, estimateFor } from "../lib/batchEstimate";
 import {
@@ -189,21 +193,51 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   // 4. Which internal_names does the target track already hold? LIVE rows only — an archived
   //    lesson does not hold its handle (134's predicate, invariant 9), so its row is
   //    re-importable.
+  //    KEYED BY `internalNameKey`, NOT BY THE RAW TITLE. Keying it raw is what let a re-import
+  //    duplicate a whole track: a title differing only in case, internal spacing or quote style
+  //    missed this lookup and ALSO slipped past 134's raw index, so it was created again. The
+  //    route, the payload's own duplicate check and 141's unique index now share one key
+  //    function, so the three cannot disagree about what "already there" means.
+  //
+  //    The SAME read supplies `lessons_before`, so the counts in the response come from the
+  //    state this plan was actually computed against rather than from a second, later query that
+  //    could disagree with it. Archived rows are counted but NOT keyed — an archived lesson does
+  //    not hold its handle (134/141's predicate, invariant 9), so its row is re-importable.
   const existing = new Map<string, string>();
+  let lessonsBefore = { live: 0, archived: 0 };
+  let existingCollisions: Array<{ key: string; kept: string; also: string }> = [];
   if (trackId) {
     const { data: rows, error } = await db
       .from("lessons")
-      .select("id, internal_name")
-      .eq("track_id", trackId)
-      .is("archived_at", null)
-      .not("internal_name", "is", null);
+      .select("id, internal_name, archived_at")
+      .eq("track_id", trackId);
     if (error) { apiError(res, 500, "db_error", error.message); return; }
-    for (const r of (rows ?? []) as Array<{ id: string; internal_name: string }>) {
-      existing.set(r.internal_name, r.id);
+    const all = (rows ?? []) as Array<{ id: string; internal_name: string | null; archived_at: string | null }>;
+    lessonsBefore = {
+      live: all.filter((r) => r.archived_at === null).length,
+      archived: all.filter((r) => r.archived_at !== null).length,
+    };
+    const indexed = indexExistingByKey(all.filter((r) => r.archived_at === null));
+    for (const [k, v] of indexed.byKey) existing.set(k, v);
+    // Rows written BEFORE 141 can still collide on the normalised handle (141 installs nothing
+    // and deletes nothing). First wins; the loser is reported rather than silently ignored, so
+    // "why did it match that one" is answerable.
+    existingCollisions = indexed.collisions;
+    if (existingCollisions.length > 0) {
+      console.warn(
+        `[tracks/import] track ${trackId} holds ${existingCollisions.length} live lesson(s) whose ` +
+        `internal_name collides on the normalised handle; matched the first of each: ` +
+        existingCollisions.map((c) => `${c.key} -> kept ${c.kept}, also ${c.also}`).join("; ")
+      );
     }
   }
 
   const plan = planImport(payload.lessons, existing);
+  const counts = importLessonCounts({
+    before: lessonsBefore,
+    created: plan.create.length,
+    exists: plan.exists.length,
+  });
 
   // THE WHOLE-PIPELINE ESTIMATE. Computed for a named pipeline only, and from the same measured
   // basis the batch previews use (`loadEstimateBasis` — averages from ai_generation_log over a
@@ -300,6 +334,11 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       estimate: pipelineEstimate,
       would_create: plan.create.length,
       already_exists: plan.exists.length,
+      // The counts block (141's slice). `lessons_after.live` is what the real run is EXPECTED to
+      // report, so a preview and the run that follows it can be compared field for field.
+      // `would_create` / `already_exists` above are kept unchanged — the live CMS reads them.
+      ...counts,
+      ...(existingCollisions.length > 0 && { existing_handle_collisions: existingCollisions }),
       lessons: plan.create.map((r) => ({
         internal_name: r.internal_name,
         lesson_name: r.lesson_name,
@@ -321,6 +360,8 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       lessons_created: 0,
       lessons_existing: plan.exists.length,
       exists: plan.exists,
+      ...counts,
+      ...(existingCollisions.length > 0 && { existing_handle_collisions: existingCollisions }),
       titles_job_id: null,
       titles_job_skipped: "nothing_created",
       note: "Every row of this sheet is already in the track; nothing was written.",
@@ -358,6 +399,38 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       })
       .select("id, track_name, test_group, archived_at, mode_archived")
       .single();
+    // THE DOUBLE-CLICK RACE. The clash check above ran in its own statement, so two imports can
+    // both pass it and both insert. 141's tracks_name_group_active_uq makes the second insert
+    // fail with 23505 instead of creating a second track — and the loser gets the SAME structured
+    // 409 the polite path gives, so a race and a sequential retry are indistinguishable to the
+    // CMS. Without this mapping the index would turn a race into a 500.
+    if (createErr && isTrackNameViolation(createErr)) {
+      // Re-run the SAME clash read and the SAME pure rule as the polite path above, so the race
+      // answer and the sequential answer are produced by one piece of logic rather than two that
+      // can drift. By now the winner is committed, so this finds it.
+      const { data: candidates } = await db
+        .from("tracks")
+        .select("id, track_name, archived_at, mode_archived")
+        .eq("test_group", targetGroup)
+        .ilike("track_name", trackName!);
+      const winner = nameClash((candidates ?? []) as NameClashCandidate[]);
+      res.status(409).json({
+        error: {
+          code: "track_exists",
+          message:
+            `A '${targetGroup}' track named "${winner?.track_name ?? trackName}" was created by ` +
+            `another request a moment ago` +
+            (winner
+              ? ` (${winner.id}). Re-send with track: { id: "${winner.id}" } to add these lessons to it.`
+              : `, and this one was refused to avoid a duplicate. Re-send to pick it up.`),
+          ...(winner && { existing_track_id: winner.id }),
+          existing_track_name: winner?.track_name ?? trackName,
+          ...(winner && { existing_track_state: winner.reason }),
+          raced: true,
+        },
+      });
+      return;
+    }
     if (createErr || !created) {
       apiError(res, 500, "track_create_failed", createErr?.message ?? "could not create the track");
       return;
@@ -416,6 +489,8 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   let titlesSkipped: string | null = null;
   let titlesError: string | null = null;
   let pipelineJobId: string | null = null;
+  // Set only when 141's index refused a second pipeline: the job that already holds the track.
+  let blockingPipelineJobId: string | null = null;
 
   // WHICH JOB, and the compatibility rule that decides it:
   //   `pipeline` named  -> the whole pipeline (it RUNS the titles stage, so the standalone
@@ -439,11 +514,29 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       });
       titlesSkipped = "ran_in_pipeline";
     } catch (e) {
-      titlesSkipped = "enqueue_failed";
-      titlesError = e instanceof Error ? e.message : String(e);
-      console.error(
-        `[tracks/import] lessons imported into ${resolvedTrackId} but track_pipeline could not be enqueued: ${titlesError}`
-      );
+      // A SECOND PIPELINE ON THIS TRACK is not a failure to report as one. 141's
+      // jobs_one_active_pipeline_per_track_uq refused the insert because one is already queued or
+      // running — and the lessons of THIS import are already committed, so answering 409 would
+      // wrongly say nothing happened. Report the blocker by name and keep the 200: the import
+      // succeeded, the pipeline did not start, and the response says which job holds it.
+      const asDbError = e as { message?: string; code?: string; details?: string; hint?: string };
+      if (isActivePipelineViolation(asDbError)) {
+        const active = await findActivePipelineJob(db, resolvedTrackId!);
+        titlesSkipped = "pipeline_in_progress";
+        blockingPipelineJobId = active?.id ?? null;
+        titlesError =
+          (active
+            ? `Track ${resolvedTrackId} already has a '${active.status}' pipeline (job ${active.id}).`
+            : `Track ${resolvedTrackId} already has a queued or running pipeline.`) +
+          ` The lessons were imported; the pipeline was not started.`;
+        console.warn(`[tracks/import] ${titlesError}`);
+      } else {
+        titlesSkipped = "enqueue_failed";
+        titlesError = e instanceof Error ? e.message : String(e);
+        console.error(
+          `[tracks/import] lessons imported into ${resolvedTrackId} but track_pipeline could not be enqueued: ${titlesError}`
+        );
+      }
     }
   } else if (!generateTitles) {
     titlesSkipped = "disabled";
@@ -478,6 +571,17 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
     lessons_existing: result.existing + plan.exists.length,
     lessons: result.rows,
     exists: plan.exists,
+    // RECOMPUTED from what the RPC actually did, not from the plan. `result.created` can be
+    // lower than `plan.create.length`: 062's insert-or-select may find a row the plan did not
+    // match (a lesson_name collision, 061's index), and those arrive in `result.existing`. So
+    // `lessons_after.live` is reported from the real outcome — which is also what makes it
+    // comparable to the dry run's prediction rather than a restatement of it.
+    ...importLessonCounts({
+      before: lessonsBefore,
+      created: result.created,
+      exists: result.existing + plan.exists.length,
+    }),
+    ...(existingCollisions.length > 0 && { existing_handle_collisions: existingCollisions }),
     titles_job_id: titlesJobId,
     titles_job_skipped: titlesSkipped,
     ...(titlesError && { titles_job_error: titlesError }),
@@ -485,6 +589,9 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
     // when a pipeline runs, titles_job_skipped is 'ran_in_pipeline'.
     pipeline: wantPipeline,
     pipeline_job_id: pipelineJobId,
+    // Present only when titles_job_skipped is 'pipeline_in_progress': the job that held the
+    // track, so the CMS can link to it rather than telling the user to go looking.
+    ...(blockingPipelineJobId && { blocking_pipeline_job_id: blockingPipelineJobId }),
   });
 });
 

@@ -1,6 +1,11 @@
 import { supabase } from "../supabase";
 import { regenApprovedImageBlock } from "./approvalSafety";
 import { crossGroupLink, crossGroupTargets, type TrackGroupRef } from "./catalogModes";
+import {
+  findActivePipelineJob,
+  pipelineInProgressError,
+  type ActivePipelineJob,
+} from "./activePipeline";
 
 // ---------------------------------------------------------------------------
 // Slice A1 — type-aware preconditions for POST /jobs.
@@ -16,7 +21,20 @@ import { crossGroupLink, crossGroupTargets, type TrackGroupRef } from "./catalog
 
 export type Precondition =
   | { ok: true }
-  | { ok: false; status: number; code: string; message: string };
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      message: string;
+      /**
+       * Extra fields to merge INTO the `error` object, for a refusal the CMS should act on
+       * rather than just display. Added for `pipeline_in_progress`, which carries the id of the
+       * job holding the track so the CMS can link to it — the same shape `track_exists` already
+       * uses for `existing_track_id`. Absent on every other refusal, so the envelope is
+       * unchanged for them.
+       */
+      details?: Record<string, unknown>;
+    };
 
 type RegenInput = {
   seg_id?: string;
@@ -87,8 +105,17 @@ export type PreconditionDeps = {
   trackGroupRefs: (ids: string[]) => Promise<Map<string, TrackGroupRef>>;
   tagTrackRefs: (tagIds: string[]) => Promise<Array<TrackGroupRef & { via_tag: string }>>;
   existingIds: (table: "tags" | "milestones", ids: string[]) => Promise<Set<string>>;
+  /** The queued/running `track_pipeline` job on this track, or null. Migration 141's index is
+   *  what actually prevents a second one; this is how the refusal names it. */
+  activePipelineJob: (trackId: string) => Promise<ActivePipelineJob | null>;
 };
-const realDeps: PreconditionDeps = { approvedImageCardIds, trackGroupRefs, tagTrackRefs, existingIds };
+const realDeps: PreconditionDeps = {
+  approvedImageCardIds,
+  trackGroupRefs,
+  tagTrackRefs,
+  existingIds,
+  activePipelineJob: (trackId) => findActivePipelineJob(supabase, trackId),
+};
 
 /** `archived_at IS NOT NULL` with the REASON, because the two kinds need different advice:
  *  `mode_archived` means a mode switch hid it and switching brings it back (128), while a bare
@@ -113,6 +140,36 @@ export async function checkJobPrecondition(
   input: Record<string, unknown>,
   deps: PreconditionDeps = realDeps
 ): Promise<Precondition> {
+  // --- one pipeline per track ---------------------------------------------------------
+  // Migration 141's jobs_one_active_pipeline_per_track_uq is what makes a second one
+  // IMPOSSIBLE; this check is what makes the refusal readable. Two pipelines on one track each
+  // generate over the other's output — the second titles stage retitles lessons the first is
+  // mid-way through writing content for.
+  //
+  // Checked BEFORE the insert, so the common case gets a clean 409 rather than a constraint
+  // violation; POST /jobs still maps the 23505 for the genuine race that slips between the two.
+  // A pipeline job with no `track_id` is not constrained and not checked (NULLs do not conflict).
+  if (type === "track_pipeline") {
+    const trackId = typeof input.track_id === "string" ? input.track_id : null;
+    if (trackId) {
+      const active = await deps.activePipelineJob(trackId);
+      if (active) {
+        const body = pipelineInProgressError(trackId, active);
+        return {
+          ok: false,
+          status: 409,
+          code: body.error.code,
+          message: body.error.message,
+          details: {
+            track_id: trackId,
+            pipeline_job_id: active.id,
+            pipeline_job_status: active.status,
+          },
+        };
+      }
+    }
+  }
+
   // --- the batch: include_approved is gone -------------------------------------------
   if (type === "generate_track_content" && input.include_approved) {
     return {

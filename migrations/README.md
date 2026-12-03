@@ -1735,6 +1735,62 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **7709921036448056681**. Structure = Moosii exactly (117 tables all RLS-on, 35 views, 9
   sequences, 60 functions, 356 policies, 96 triggers; function-body and policy fingerprints equal;
   137's guard `b5e30823…`; zero rows). **Privileges did NOT match** — see 000a.
+- **141 — three unique indexes that make the import's duplicates impossible** —
+  **DRAFT (pending apply).** SHARED (financial · onward · Moosii). ADDITIVE: three
+  `CREATE INDEX` + three `COMMENT`, no rows read or written. The PRE-CHECK refuses if any of the
+  three indexes already exists OR if any existing row would conflict, so the file either installs
+  all three or changes nothing.
+  **WHY.** Re-importing a sheet into a track that already held its lessons created a SECOND copy
+  of every row (that is what 140 cleaned up). `internal_name` is the import's stable key and 134
+  already made it unique per track among live lessons — but the route compared RAW strings, so a
+  title differing only in case, in internal spacing, or in which apostrophe Excel autocorrected it
+  to was a different key: it missed the existence check AND slipped past 134's index. Two further
+  races had no guard at all — two imports creating the same track name in one group (a
+  double-clicked Import), and two `track_pipeline` jobs generating over each other on one track.
+  **(a)** `lessons_track_internal_name_norm_uq` — `(track_id, NORMALISED internal_name)`
+  `WHERE internal_name IS NOT NULL AND archived_at IS NULL`. Normalisation, in order: fold the 9
+  quote/apostrophe variants and NBSP to ASCII → `btrim` → collapse `[[:space:]]+` to one space →
+  `lower`. **ADDITIVE TO 134, not a replacement** — 134's raw index enforces a strict subset
+  (equal raw strings normalise equal), so it adds no coverage, but dropping it would be a second
+  riskier change for no gain and `importConflicts.ts` maps both names to the same 409.
+  **(b)** `tracks_name_group_active_uq` — `((lower(btrim(track_name))), test_group)` among tracks
+  that are **not MANUALLY archived**. Mode-hidden tracks (`mode_archived = true`) still hold their
+  name, because a catalog switch brings them back — the same distinction `nameClash()`
+  (`src/lib/trackImport.ts`) makes. Only `archived_at IS NOT NULL AND mode_archived = false` frees
+  a name.
+  **(c)** `jobs_one_active_pipeline_per_track_uq` — `((input->>'track_id'))`
+  `WHERE type = 'track_pipeline' AND status IN ('queued','running')`. A job leaves the index the
+  moment it reaches succeeded/failed/stopped, so **Resume** (a new job from a finished one) and
+  Stop-then-rerun still work; a pipeline job with no `track_id` is unconstrained (NULLs do not
+  conflict).
+  ⚠ **(a)'s EXPRESSION MUST MATCH `internalNameKey` IN `src/lib/importNormalise.ts` CHARACTER FOR
+  CHARACTER** — both files say so. Safe direction of drift: the CODE must be at least as
+  aggressive. If the code folds more, a row is reported `exists` and skipped (visible in the
+  response); if the INDEX folds more, the import dies on 23505.
+  ⚠ **Every non-ASCII character is written as `chr(<code point>)`, on purpose** — a literal curly
+  quote or NBSP in the file would be read through a Windows code page unless `PGCLIENTENCODING=UTF8`
+  is set (the mojibake trap), and an index built from mojibake folds the wrong characters. `chr()`
+  is IMMUTABLE and encoding-proof, so the file is pure ASCII. The VERIFY block evaluates **the
+  index's own expression** on two inputs and asserts they fold to one, so a typo in it fails at
+  apply time.
+  **No `CONCURRENTLY`** (README rule); the three tables are tiny (76 tracks, ~5k lessons, ~700
+  jobs on Moosii) so the plain form inside BEGIN/COMMIT is milliseconds.
+  **Conflicts: ZERO on both live projects**, proven read-only before writing the file (financial
+  and Moosii, all three conflict classes) — which is what makes this ADDITIVE rather than REVIEW
+  REQUIRED.
+  **Rehearsed on financial 2026-12-02** (whole file, `COMMIT` → `ROLLBACK`,
+  `-v ON_ERROR_STOP=1`): `141 PRE-CHECK ok on domain financial: none of the three indexes exist,
+  and 0 conflicts in all three` → `CREATE INDEX`/`COMMENT` ×3 → `141 VERIFY ok: 3 valid unique
+  indexes created; normalisation folds case, NBSP, spacing and curly quotes (verified against the
+  index's own expression); 13 live lessons, 0 rows written` → `ROLLBACK`.
+  **CODE DEPENDENCY — one-way only.** The backend tolerates this file not being applied: the
+  normalised existence check and the response counts work without it and the 409 mappings simply
+  never fire. What must NOT happen is the reverse — code WITHOUT the normalised existence check
+  running against these indexes, which would insert and hit 23505. The check ships in the same
+  commit as this file, so the two cannot separate.
+  No types regen (no column or table change; `database.types.ts` does not carry indexes).
+  **UNDO:** `DROP INDEX IF EXISTS` on all three names. No rows are written, so the undo is
+  complete.
 - **onward/000a — make onward's `public` privileges exactly Moosii's** — **DRAFT (pending apply).
   Run BEFORE 000.** The restore left onward with 1,540 grants Moosii does not have (all to
   anon/authenticated: 217 table, 1,253 column, 70 function — 26 SECURITY DEFINER functions such as

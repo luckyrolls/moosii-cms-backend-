@@ -12,6 +12,7 @@ import {
   type ImportPayload,
 } from "../trackImport";
 import { normalizeTopicName, topicIndex, resolveTopicId, topicMissMessage } from "../lessonStubs";
+import { indexExistingByKey } from "../importNormalise";
 
 // --- weeks -> months ---------------------------------------------------------------------
 
@@ -143,15 +144,21 @@ test("a missing or blank curator_note becomes null, not an empty string", () => 
   assert.equal(plan.create[0]!.curator_note, null);
 });
 
+// `existing` is keyed by internalNameKey, NOT by the raw title (141). Built here the same way
+// the route builds it, so the tests exercise the real pairing rather than a hand-made map that
+// happens to agree.
+const existingFrom = (rows: Array<[string, string]>): Map<string, string> =>
+  indexExistingByKey(rows.map(([internal_name, id]) => ({ id, internal_name }))).byKey;
+
 test("a row whose internal_name is already live is reported as existing and NOT recreated", () => {
-  const existing = new Map([["Head Elevation", "lesson-abc"]]);
+  const existing = existingFrom([["Head Elevation", "lesson-abc"]]);
   const plan = planImport(SHEET, existing);
   assert.deepEqual(plan.create.map((r) => r.internal_name), ["Reflexive Movements", "Foot Exploration"]);
   assert.deepEqual(plan.exists, [{ internal_name: "Head Elevation", lesson_id: "lesson-abc" }]);
 });
 
 test("re-importing an unchanged sheet creates nothing — the idempotence that matters", () => {
-  const existing = new Map(SHEET.map((l, i) => [l.internal_name, `lesson-${i}`]));
+  const existing = existingFrom(SHEET.map((l, i) => [l.internal_name, `lesson-${i}`]));
   const plan = planImport(SHEET, existing);
   assert.equal(plan.create.length, 0);
   assert.equal(plan.exists.length, 3);

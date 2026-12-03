@@ -3,6 +3,8 @@ import { supabase } from "../supabase";
 import { apiError } from "../lib/errors";
 import { createAndStartJob } from "../jobs/runner";
 import { requestStop } from "../jobs/stopFlag";
+import { isActivePipelineViolation } from "../lib/importConflicts";
+import { findActivePipelineJob, pipelineInProgressError } from "../lib/activePipeline";
 import { extractUsage } from "../lib/aiUsage";
 import {
   stagesToResume,
@@ -296,11 +298,28 @@ router.post("/:id/resume", async (req: Request, res: Response): Promise<void> =>
   }
 
   const prevInput = (parent.input ?? {}) as Record<string, unknown>;
-  const newJobId = await createAndStartJob("track_pipeline", {
-    ...prevInput,
-    stages: todo,
-    resumed_from: id,
-  });
+
+  // RESUME IS AN ENQUEUE, so 141's one-active-pipeline-per-track index applies to it too. The
+  // check above only proved the PARENT is finished; a DIFFERENT pipeline may have been started on
+  // the same track since. Nothing has been written at this point, so a 409 is the whole answer
+  // — unlike the import, which answers 200 because its lessons are already committed.
+  const resumeTrackId = typeof prevInput.track_id === "string" ? prevInput.track_id : null;
+  let newJobId: string;
+  try {
+    newJobId = await createAndStartJob("track_pipeline", {
+      ...prevInput,
+      stages: todo,
+      resumed_from: id,
+    });
+  } catch (e) {
+    const asDbError = e as { message?: string; code?: string; details?: string; hint?: string };
+    if (resumeTrackId && isActivePipelineViolation(asDbError)) {
+      const active = await findActivePipelineJob(db, resumeTrackId);
+      res.status(409).json(pipelineInProgressError(resumeTrackId, active));
+      return;
+    }
+    throw e;
+  }
 
   res.json({
     ok: true,

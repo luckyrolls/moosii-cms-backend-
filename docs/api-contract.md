@@ -512,8 +512,35 @@ Body: {
   }]
 }
 → 200 { ok, track: {...}, topic, lessons_created, lessons_existing, lessons, exists,
+        lessons_before: { live, archived }, created, exists_matched, lessons_after: { live },
         titles_job_id, titles_job_skipped }
 ```
+
+**THE COUNT BLOCK (migration 141).** Every import response carries it, dry run and real run
+alike, so "what did this do to the track" needs no second query:
+
+| field | meaning |
+|---|---|
+| `lessons_before` | `{ live, archived }` for the target track, BEFORE this import. A track being created is `{ live: 0, archived: 0 }` |
+| `created` | lessons written. On a dry run, what WOULD be written |
+| `exists_matched` | rows matched to an existing lesson and skipped |
+| `lessons_after` | `{ live }` afterwards. **On a dry run this is the PREDICTION** the real run is expected to report |
+
+`lessons_after.live` is `lessons_before.live + created`: an import never revives an archived row
+and never touches a matched one, so neither moves the live count. The dry run and the real run
+compute it with ONE function (`importLessonCounts`), because a preview that promises a number the
+run then contradicts is the bug a preview exists to prevent.
+
+**⚠ `exists_matched`, not `exists`.** `exists` is the pre-existing ARRAY of
+`{ internal_name, lesson_id }` and keeps its name and meaning — responses only grow. The new
+field is the COUNT. (`lessons_created` / `lessons_existing` and the dry run's `would_create` /
+`already_exists` are also unchanged; `created` / `exists_matched` duplicate them deliberately so
+the block reads as one unit.)
+
+On the real run the block is recomputed from what the RPC actually did, not from the plan:
+`created` is `result.created`, which can be LOWER than the plan when 062's insert-or-select finds
+a row the plan did not match (a `lesson_name` collision on 061's index) — those land in
+`exists_matched`.
 
 **What a row becomes:**
 
@@ -537,6 +564,27 @@ same sheet would create a full set of duplicates. `internal_name` never changes,
 Archived rows are exempt (invariant 9): an archived lesson does not hold its handle, so its
 sheet row is re-importable.
 
+**⚠ THE KEY IS NORMALISED (migration 141, and it is why a re-import once duplicated a whole
+track).** Matching the RAW string was not enough: a Short Title differing only in case, in
+internal spacing, or in which apostrophe Excel autocorrected it to was a DIFFERENT key, so it
+missed the existence check AND slipped past 134's index, and the duplicate was silent. The
+comparison now folds, in this order:
+
+1. quote and apostrophe variants (`’ ‘ ‛ ′ \``→ `'`, `“ ” „ ″` → `"`) and **NBSP** → space;
+2. trim, then collapse every internal whitespace run to one space;
+3. lowercase.
+
+So `Tummy Time`, `tummy  time`, `TUMMY TIME` and `Tummy<NBSP>Time’s` vs `Tummy Time's` are ONE
+handle. What is **stored** is steps 1–2 with **case preserved** (the curator's capitalisation is
+theirs); what is **compared** adds step 3. The same key is used by the existence check, by the
+within-sheet duplicate refusal, and by 141's unique index
+`lessons_track_internal_name_norm_uq` — one function, three users, so they cannot disagree
+about what "already there" means. Definition: `internalNameKey` in `src/lib/importNormalise.ts`,
+mirrored character-for-character by the index's SQL expression.
+
+**141 is ADDITIVE to 134**, which still exists and enforces a strict subset. Whichever index
+fires, the caller sees the same answer (`src/lib/importConflicts.ts` maps both names).
+
 **⚠ `lessons.track_id` is nullable with a DEFAULT of the *New Parents* uuid.** A row that omits
 it lands in a real, wrong track with no error. The import always sends it explicitly, and the
 shared `LessonStubRow` type makes it non-optional so no future caller can forget.
@@ -549,6 +597,7 @@ shared `LessonStubRow` type makes it non-optional so no future caller can forget
 | **409 `track_exists`** | `{name}` was given and a track of that name **in the TARGET group still holds it** — see the rule and the response shape below. Not a silent merge: two sheets with one name would interleave with no way to tell which rows came from where. Scoped to the target group on purpose — the archived **legacy** tracks of the same names (`Gross Motor \| Typical Dev` and friends) are untouched, and a name existing there is not a conflict, because under migration 128 each group has its own tracks |
 | **422 `unresolved_topic`** | `topic_name` is outside the 12-row `topics` vocabulary. Shared resolver and shared message with `/lessons/coverage-accept` and `generate_lessons` (`src/lib/lessonStubs.ts`) |
 | **404 `not_found`** | `{id}` is not a track |
+| **409 `track_exists` with `raced: true`** | the DOUBLE-CLICK RACE (migration 141). The clash check runs in its own statement, so two imports can both pass it and both insert; `tracks_name_group_active_uq` makes the second insert fail instead of creating a second track. The loser gets the SAME structured body as the polite path — `existing_track_id`, `existing_track_name`, `existing_track_state` — plus `raced: true`, so a race and a sequential retry are handled by one CMS branch |
 
 **Idempotent.** A row whose `(track, internal_name)` is already live is reported in `exists` and
 **left untouched** — never updated, never duplicated. Re-importing an unchanged sheet creates
@@ -631,6 +680,7 @@ description, so the common case does not need a second deliberate action.
 | `null` | `nothing_created` | every row was already in the track |
 | `null` | `disabled` | `generate_titles: false` |
 | `null` | `enqueue_failed` | the lessons committed but the job row did not — `titles_job_error` carries why |
+| `null` | `pipeline_in_progress` | a `pipeline` was asked for but the track already has a **queued or running** one (migration 141) — `blocking_pipeline_job_id` names it and `titles_job_error` says so. **The lessons WERE imported**; only the pipeline did not start |
 
 **Ordering and failure, both deliberate.** The job is started **only after the lessons have
 committed**: it reads the track's untitled lessons, so starting it earlier would race its own
@@ -753,6 +803,22 @@ POST /jobs   { type: "track_pipeline",
 `stages` is set by a **resume** to start part-way; absent, the whole pipeline runs. `tone_id` is
 **required** when the content stage is included and is refused up front — discovering it three
 minutes into the titles stage would waste a stage.
+
+**⚠ `409 pipeline_in_progress` (migration 141, new).** ONE active pipeline per track. A second
+`track_pipeline` for a `track_id` that already has a `queued` or `running` one is refused **before
+the job row exists**, and the refusal names the job that holds it:
+
+```
+→ 409 { error: { code: "pipeline_in_progress", message,
+                 track_id, pipeline_job_id, pipeline_job_status } }
+```
+
+Enforced at **two depths**, deliberately: the precondition (`src/lib/jobPreconditions.ts`) answers
+the common case with the blocker's id, and 141's partial unique index
+`jobs_one_active_pipeline_per_track_uq` catches the microseconds between two simultaneous enqueues
+— that genuine race is mapped to the **same code and the same shape**, so a caller never sees a
+500. A pipeline job with **no `track_id`** is not constrained (NULLs do not conflict), and another
+job type on the same track is unaffected: the index is scoped to `type = 'track_pipeline'`.
 
 **How it runs the stages.** Per stage: `createJob` of the existing type → `await runJob(child)` →
 **read the child row back**. Two facts about `runJob` shape this: it **never throws** (it catches
@@ -934,8 +1000,14 @@ succeed.
 
 ```
 → 200 { ok, resumed_from, pipeline_job_id, stages: [...] }
-→ 409 still_running | nothing_to_resume
+→ 409 still_running | nothing_to_resume | pipeline_in_progress
 ```
+
+`pipeline_in_progress` (migration 141) is the resume-shaped case of the one-active-pipeline rule:
+the job being resumed is finished, but ANOTHER pipeline on the same track has since been started.
+Same body as above — `track_id`, `pipeline_job_id`, `pipeline_job_status`. Stop and Resume
+themselves are unaffected: a stopped run is `stopped`, not `queued`/`running`, so it never blocks
+its own resume.
 
 A new job rather than reviving the old one: the stopped run is the record of what happened. It is
 cheap because **every stage is already resume-shaped** — titles scope out already-titled lessons,
@@ -959,6 +1031,7 @@ until the CMS asks for it in its own slice (Mark, 2026-12-01).
 |---|---|---|
 | no `pipeline` | the standalone titles job, as before | `null` (or `disabled` / `nothing_created` / `enqueue_failed`) |
 | `pipeline` | the whole pipeline — **which runs the titles stage**, so the standalone job would be a duplicate | **`ran_in_pipeline`** |
+| `pipeline`, but one is already active | **nothing** — 141's `jobs_one_active_pipeline_per_track_uq` refuses a second queued/running pipeline on the same track | **`pipeline_in_progress`** (+ `blocking_pipeline_job_id`) |
 
 `400 invalid_import` for an unknown `pipeline`, for a `pipeline` that includes content with no
 `tone_id`, and for a non-boolean `quizzes`.
