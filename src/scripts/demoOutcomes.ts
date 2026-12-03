@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import { Client } from "pg";
 import { DEMO_PERSONAS, parseArgs, type DemoPersona } from "../demo/reset";
 import { seriesRows } from "../demo/outcomeSeries";

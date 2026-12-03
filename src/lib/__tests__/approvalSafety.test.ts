@@ -229,13 +229,19 @@ test("content: an approved image blocks the segment in BOTH modes, and outranks 
 
 test("content fill_missing: plans an empty segment, silently skips one that has content", () => {
   assert.deepEqual(contentSkipReason(seg(), "fill_missing"), { plan: true, skip: null });
-  assert.deepEqual(contentSkipReason(seg({ has_content: true }), "fill_missing"), { plan: false, skip: null });
+  assert.deepEqual(contentSkipReason(seg({ has_content: true }), "fill_missing"), {
+    plan: false,
+    skip: null,
+    // ALREADY DONE, named 2026-12-03. The "silent" skip is still silent in every TALLY (it
+    // contributes no reason); the flag is what lets a dry run count "left alone" lessons.
+    done: true,
+  });
 });
 
 test("content fill_missing: approved content does NOT block (it is skipped as present, not approved)", () => {
   assert.deepEqual(
     contentSkipReason(seg({ has_content: true, content_approved: true }), "fill_missing"),
-    { plan: false, skip: null }
+    { plan: false, skip: null, done: true }
   );
 });
 
@@ -269,7 +275,11 @@ const qseg = (over: Partial<Parameters<typeof quizSkipReason>[0]> = {}) => ({
 test("quiz: lesson gate applies; no image rule (generateQuiz touches no image)", () => {
   assert.equal(quizSkipReason(qseg({ lesson: { published: true, archived: false } }), "replace").skip, "published");
   assert.deepEqual(quizSkipReason(qseg(), "fill_missing"), { plan: true, skip: null });
-  assert.deepEqual(quizSkipReason(qseg({ question_count: 3 }), "fill_missing"), { plan: false, skip: null });
+  assert.deepEqual(quizSkipReason(qseg({ question_count: 3 }), "fill_missing"), {
+    plan: false,
+    skip: null,
+    done: true,
+  });
   assert.deepEqual(
     quizSkipReason(qseg({ question_count: 3, quiz_approved: true }), "replace"),
     { plan: false, skip: "approved_content" }
@@ -294,7 +304,7 @@ test("images: published and archived lessons are excluded", () => {
 test("images: existing image → silent skip; no content → no_content; otherwise planned", () => {
   assert.deepEqual(
     imageSkipReason({ sub_segment_id: "c1", lesson: OPEN, has_image: true, segment_has_content: true }),
-    { plan: false, skip: null }
+    { plan: false, skip: null, done: true }
   );
   assert.deepEqual(
     imageSkipReason({ sub_segment_id: "c1", lesson: OPEN, has_image: false, segment_has_content: false }),
@@ -428,7 +438,7 @@ test("images: the editorial gate outranks has_image, so the row says WHY", () =>
     { plan: false, skip: "not_editorially_approved" }
   );
   // and without the flag, an existing image is still a silent skip
-  assert.deepEqual(imageSkipReason(slot({ has_image: true })), { plan: false, skip: null });
+  assert.deepEqual(imageSkipReason(slot({ has_image: true })), { plan: false, skip: null, done: true });
 });
 
 test("images: published/archived outrank the editorial gate", () => {

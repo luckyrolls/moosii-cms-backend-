@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./lib/loadEnv";
 // DOMAIN is validated at import and exits the process if unset/unknown — keep this the
 // first import after dotenv so a mislabelled deploy fails before anything else boots.
 import { DOMAIN, assertDomainMatchesDatabase } from "./lib/domain";

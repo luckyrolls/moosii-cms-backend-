@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import { Client } from "pg";
 import { parseArgs, DEMO_PERSONAS } from "../demo/reset";
 import { sarahPlan, planSummary, type AccountKey } from "../demo/sarahData";

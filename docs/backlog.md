@@ -5,6 +5,15 @@ An item leaves this file when it ships (record it in `api-contract.md` / `migrat
 
 ## P1
 
+### DONE 2026-12-03 — local env split per project
+Was: one `.env` served three projects, so switching meant hand-editing it, and `DOMAIN=financial`
+got left beside Moosii's `SUPABASE_URL` — a pairing the boot check refuses, so the local server
+would not start for a reason nobody had looked at. Now `.env.<project>` + a `.env.active` pointer
++ `npm run env:*` (`src/lib/envFiles.ts`). ⚠ **`.env.financial` still needs its `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` pasted in** — the old single `.env` held Moosii's pair, so there was
+nothing to copy across. Left for Mark; the file carries the instruction in its header.
+
+
 ### Re-importing a populated track silently duplicates every lesson
 **Why:** invariant 9's idempotency key is `(track_id, lesson_name)` (061's partial unique index,
 062's `ON CONFLICT` target), but `lesson_name` is the **parent-facing title the LLM writes fresh on

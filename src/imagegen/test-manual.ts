@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import fs from "fs/promises";
 import path from "path";
 import { getImageGenerator } from "./index";

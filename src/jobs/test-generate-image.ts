@@ -5,7 +5,7 @@
  * Posts a real job, polls until terminal, then prints the job row
  * and the created content_images row.
  */
-import "dotenv/config";
+import "../lib/loadEnv";
 import { supabase } from "../supabase";
 
 const BASE = `http://localhost:3000`;

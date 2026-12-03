@@ -1166,11 +1166,62 @@ zeros** while most lessons were left untouched — verified on Moosii `34d08003`
 ("Feeding: Bottle Feeding") 2026-12-03: 6 live lessons, 4 already with content, and the dry run
 returns `units.content: 2` with every `by_reason` count at `0`.
 
-A "left alone" figure therefore **cannot** be derived from `skipped`. What `skipped` answers is
-"what did the planner REFUSE, and why" — published, archived, approval-protected. What was simply
-already done shows up only as the GAP between `live_lessons` and `units`, and even that is
-approximate (units are segments, lessons are lessons). `GET /tracks/:id/plan-preview` (§ 2h) is
-the route that reports per-lesson state.
+What `skipped` answers is "what did the planner REFUSE, and why" — published, archived,
+approval-protected — and nothing else. **The "left alone" figure lives in `estimate.lessons`
+instead** (next), added 2026-12-03 for exactly this reason.
+
+#### `estimate.lessons` — per stage, counted in LESSONS (2026-12-03)
+
+```json
+"lessons": {
+  "titles":  { "lessons_in_track": 6, "lessons_planned": 0,
+               "lessons_already_done": 6, "lessons_refused": 0 },
+  "content": { "lessons_in_track": 6, "lessons_planned": 2,
+               "lessons_already_done": 4, "lessons_refused": 0 },
+  "images":  { "lessons_in_track": 6, "lessons_planned": 3,
+               "lessons_already_done": 1, "lessons_refused": 0 }
+}
+```
+
+Real output, Moosii `34d08003` ("Feeding: Bottle Feeding") — 6 live lessons, 4 already with
+content — 2026-12-03, `pipeline: "full"`, read-only. **This is the block to drive a "Left alone"
+line from**, not `skipped`.
+
+Same keying as `skipped`: one key per stage, named as the stages are named, **present only when
+its stage is in the pipeline**.
+
+| field | meaning |
+|---|---|
+| `lessons_in_track` | lessons the planner enumerated for this track |
+| `lessons_planned` | **at least one unit will run.** Wins over everything else true of the lesson: the stage *is* going to touch it |
+| `lessons_already_done` | nothing will run, and at least one unit was already in place. A lesson that is part done and part refused lands here — "left alone" is the truthful summary of it |
+| `lessons_refused` | nothing will run and **every** unit was refused — the lesson is wholly locked (published, archived, approval-protected) |
+
+`lessons_already_done` comes from **the planners' own already-done outcome**, not from a second
+reading of the content tables. The gate now names that third state explicitly —
+`{ plan: false, skip: null, done: true }` (`src/lib/approvalSafety.ts`) where it used to return a
+bare `{ plan: false, skip: null }` and the planner dropped it — and the planners collect those
+units into `already_done`. `replace` mode has no already-done state at all: it rewrites existing
+content by design, so every unit is planned or refused.
+
+**⚠ FOR `content` AND `images` THE THREE NEED NOT SUM TO `lessons_in_track`.** A lesson with no
+units — no segment yet, or no cards yet for the image stage — is in none of the three. In the
+example above the image stage is `3 + 1 = 4` of `6`, because the two lessons without content have
+no cards and therefore no image slots. Forcing the sum would hide the fact that those lessons get
+nothing from the stage either way. **The `titles` stage DOES sum**, because there a lesson is
+itself the unit.
+
+**⚠ ON `POST /tracks/import` THE BASIS IS DIFFERENT, and the response says so.** The import's
+estimate carries the same per-stage block plus **`lessons_basis: "created_lessons_only"`**. The
+planners cannot be asked there — the lessons do not exist yet — so every lesson the import
+creates is greenfield: `lessons_planned` = the number being created, `lessons_already_done` and
+`lessons_refused` are **0 rather than measured**, and `lessons_in_track` is the track's total
+after the import. On an import into a track that already holds lessons this UNDER-REPORTS, because
+the pipeline it starts runs on the whole track; `units` has always been created-lessons-only in
+the same way, so the two agree with each other. For the true remaining work on a populated track,
+use the dry run of `POST /tracks/:id/pipeline`, which does ask the planners.
+
+`GET /tracks/:id/plan-preview` (§ 2h) remains the route for per-lesson detail — these are totals.
 
 The estimate is **informational and never blocks**: if the basis or a plan cannot be read, the
 pipeline still starts and the response carries `estimate: null` + `estimate_error`.

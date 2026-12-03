@@ -31,7 +31,8 @@ import {
 } from "../lib/pipelineRequest";
 import { planTrackContent } from "../jobs/handlers/generateTrackContent";
 import { planTrackImages } from "../jobs/handlers/generateTrackImages";
-import { untitledLessonCount } from "../jobs/handlers/generateLessonTitles";
+import { titlesLessonTally } from "../jobs/handlers/generateLessonTitles";
+import { stageLessonCounts } from "../lib/pipelineLessonCounts";
 import { loadEstimateBasis, estimateFor } from "../lib/batchEstimate";
 import {
   createLessonStubs,
@@ -294,6 +295,33 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
         pipeline: wantPipelineName,
         stages: stagesFor(wantPipelineName),
         units: counts,
+        // PER-STAGE LESSON COUNTS, on the import's basis — and the basis is stated, because it
+        // is NOT the same one POST /tracks/:id/pipeline uses.
+        //
+        // ⚠ THE PLANNERS CANNOT BE ASKED HERE. The lessons this estimate is about do not exist
+        // yet, so there is no segment to classify and no already-done outcome to read. Every
+        // lesson the import creates is greenfield: planned by every stage, nothing already
+        // done, nothing refused. That is why `lessons_already_done` and `lessons_refused` are
+        // 0 rather than measured.
+        //
+        // ⚠ AND THAT UNDER-REPORTS AN IMPORT INTO A POPULATED TRACK. The pipeline this import
+        // starts runs on the WHOLE track, so pre-existing lessons are in its scope too — but
+        // they are not in `units` either, which has always been created-lessons-only. The two
+        // agree with each other, which matters more than either agreeing with the track. For
+        // the true remaining work on a track that already holds lessons, the CMS should use the
+        // dry run of POST /tracks/:id/pipeline, which does ask the planners.
+        lessons: Object.fromEntries(
+          stagesFor(wantPipelineName).map((stage) => [
+            stage,
+            {
+              lessons_in_track: lessonsBefore.live + plan.create.length,
+              lessons_planned: plan.create.length,
+              lessons_already_done: 0,
+              lessons_refused: 0,
+            },
+          ])
+        ),
+        lessons_basis: "created_lessons_only",
         ai_calls: est.ai_calls,
         tokens_in: est.tokens_in,
         tokens_out: est.tokens_out,
@@ -633,8 +661,8 @@ async function pipelineEstimateForExistingTrack(
   // past), but the signature wants it and "now" is what a fresh run would pass.
   const batchCreatedAt = new Date().toISOString();
 
-  const [untitled, content, images] = await Promise.all([
-    stages.includes("titles") ? untitledLessonCount(trackId) : Promise.resolve(0),
+  const [titles, content, images] = await Promise.all([
+    stages.includes("titles") ? titlesLessonTally(trackId) : Promise.resolve(null),
     stages.includes("content")
       ? planTrackContent(trackId, { mode: "fill_missing", quizzes, batchCreatedAt })
       : Promise.resolve(null),
@@ -642,6 +670,9 @@ async function pipelineEstimateForExistingTrack(
       ? planTrackImages(trackId, { onlyEditoriallyApproved: onlyEditorial })
       : Promise.resolve(null),
   ]);
+  // The titles stage's "planned" count IS its untitled-lesson count: one lesson is one unit
+  // there, so the tally and the old scalar are the same number from the same read.
+  const untitled = titles?.lessons_planned ?? 0;
 
   const contentUnits = content ? content.plan.filter((u) => u.type === "content").length : 0;
   const quizUnits = content ? content.plan.filter((u) => u.type === "quiz").length : 0;
@@ -681,7 +712,35 @@ async function pipelineEstimateForExistingTrack(
         content: { by_reason: content.skipped_by_reason, approved: content.skipped_approved },
       }),
       ...(images && { images: { by_reason: images.skipped_by_reason } }),
-      ...(stages.includes("titles") && { titles: { nothing_in_scope: untitled === 0 } }),
+      ...(titles && { titles: { nothing_in_scope: untitled === 0 } }),
+    },
+    // PER-STAGE LESSON COUNTS. `skipped.*.by_reason` counts refused UNITS; this counts LESSONS
+    // in the four terms a confirm dialog actually needs. `lessons_already_done` comes from the
+    // PLANNERS' own already-done outcome (`already_done`, written where the gate returns
+    // `done: true`) and is never recomputed here from the content tables — a second definition
+    // of "has content" is exactly how a preview starts disagreeing with the run.
+    //
+    // ⚠ For content and images the three buckets need NOT sum to `lessons_in_track`: a lesson
+    // with no segment yet produces no units and lands in none of them. The titles stage does
+    // sum, because there a lesson IS the unit.
+    lessons: {
+      ...(titles && { titles }),
+      ...(content && {
+        content: stageLessonCounts({
+          lessonsInTrack: content.lessons.length,
+          planned: content.plan,
+          alreadyDone: content.already_done,
+          refused: content.skipped,
+        }),
+      }),
+      ...(images && {
+        images: stageLessonCounts({
+          lessonsInTrack: images.lessons.length,
+          planned: images.plan,
+          alreadyDone: images.already_done,
+          refused: images.skipped,
+        }),
+      }),
     },
     // False when a planned unit kind has no logged history: its average is 0, and a 0 shown as
     // a figure reads as "free". `missing_basis` names which.

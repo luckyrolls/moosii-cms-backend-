@@ -192,9 +192,23 @@ export type ContentSegment = {
 };
 
 /**
+ * THE THIRD OUTCOME, named at last. A unit is in exactly one of three states:
+ *
+ *   { plan: true,  skip: null }               — run it
+ *   { plan: false, skip: <reason> }           — REFUSED, and the reason is reported
+ *   { plan: false, skip: null, done: true }   — ALREADY DONE: nothing to do, nothing refused
+ *
+ * `done` was always the meaning of a bare `{ plan: false, skip: null }`; it is now SAID, because
+ * a dry run has to report "40 lessons left alone" and that number existed nowhere. The flag is
+ * additive and advisory — every existing caller branches on `plan` and `skip` only, and the
+ * skip TALLIES are unchanged by design (a done unit still contributes no reason).
+ */
+
+/** The outcome of one unit's gate. `done` is only ever set alongside plan:false, skip:null. */
+export type UnitOutcomeDecision = { plan: boolean; skip: SkipReason | null; done?: boolean };
+
+/**
  * Should the content batch plan this segment, and if not, why?
- * `{ plan: false, skip: null }` means "nothing to do and nothing worth reporting" — in
- * fill_missing, a segment that already has content.
  *
  * `approved_images` applies in BOTH modes, not just replace: `generateSegmentContent` purges
  * every card's images before delete+insert (generateSegmentContent.ts:314-318) whatever the
@@ -203,13 +217,14 @@ export type ContentSegment = {
 export function contentSkipReason(
   seg: ContentSegment,
   mode: BatchMode
-): { plan: boolean; skip: SkipReason | null } {
+): UnitOutcomeDecision {
   const ls = lessonSkip(seg.lesson);
   if (ls) return { plan: false, skip: ls };
   if (seg.has_approved_image) return { plan: false, skip: "approved_images" };
 
   if (mode === "fill_missing") {
-    return seg.has_content ? { plan: false, skip: null } : { plan: true, skip: null };
+    // ALREADY DONE — the segment has cards. Not a refusal: nothing was withheld.
+    return seg.has_content ? { plan: false, skip: null, done: true } : { plan: true, skip: null };
   }
   if (seg.content_approved) return { plan: false, skip: "approved_content" };
   if (seg.regenerated_since_cutoff) return { plan: false, skip: "resume" };
@@ -231,7 +246,7 @@ export type QuizSegment = {
 export function quizSkipReason(
   seg: QuizSegment,
   mode: BatchMode
-): { plan: boolean; skip: SkipReason | null } {
+): UnitOutcomeDecision {
   const ls = lessonSkip(seg.lesson);
   if (ls) return { plan: false, skip: ls };
 
@@ -242,7 +257,10 @@ export function quizSkipReason(
   if (seg.lesson.kind === "activity") return { plan: false, skip: "activity" };
 
   if (mode === "fill_missing") {
-    return seg.question_count === 0 ? { plan: true, skip: null } : { plan: false, skip: null };
+    // ALREADY DONE — the segment already has questions.
+    return seg.question_count === 0
+      ? { plan: true, skip: null }
+      : { plan: false, skip: null, done: true };
   }
   if (seg.quiz_approved) return { plan: false, skip: "approved_content" };
   if (seg.regenerated_since_cutoff) return { plan: false, skip: "resume" };
@@ -263,7 +281,7 @@ export type ImageSlot = {
 export function imageSkipReason(
   slot: ImageSlot,
   opts: { onlyEditoriallyApproved?: boolean } = {}
-): { plan: boolean; skip: SkipReason | null } {
+): UnitOutcomeDecision {
   const ls = lessonSkip(slot.lesson);
   if (ls) return { plan: false, skip: ls };
   // OPT-IN (slice A2): images do NOT require editorial approval by default (Mark, 2026-11-25) —
@@ -273,7 +291,9 @@ export function imageSkipReason(
   if (opts.onlyEditoriallyApproved && !slot.lesson.editorially_approved) {
     return { plan: false, skip: "not_editorially_approved" };
   }
-  if (slot.has_image) return { plan: false, skip: null };   // regen is per-image, not a batch
+  // ALREADY DONE — the slot holds a candidate or approved image. Regeneration is per-image,
+  // never a batch, so this is not a refusal either.
+  if (slot.has_image) return { plan: false, skip: null, done: true };
   if (!slot.segment_has_content) return { plan: false, skip: "no_content" };
   return { plan: true, skip: null };
 }

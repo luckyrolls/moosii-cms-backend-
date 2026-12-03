@@ -61,7 +61,15 @@ is code the developer owns and can read, version, and debug. This is non-negotia
 - **Commit locally and HOLD** unless told to push. A push to `master` deploys Render, so it is
   Mark's call. Report per project (financial / onward / Moosii) whenever a change touches more than one.
 - **Run `npm test` before every commit that touches `src/` or `prompts/`; a red suite blocks the commit.**
-- **Which key reaches which service** (local `.env`): `INTERNAL_API_KEY` is the LOCAL dev server's
+- **ONE LOCAL ENV FILE PER PROJECT, selected by a pointer.** `.env.moosii` / `.env.financial` /
+  `.env.onward` (all gitignored by `.env*`); `.env.active` holds one word naming the live one and
+  is written by `npm run env:moosii|financial|onward`; `npm run env:which` reports it. Resolution
+  is `ENV_FILE=<path>` (one command, any path) → `.env.active` → legacy `.env`
+  (`src/lib/envFiles.ts`; the loading side effect is `loadEnv.ts`, imported first by every entry
+  point). It exists because one shared `.env` left `DOMAIN=financial` beside Moosii's
+  `SUPABASE_URL` and the boot check refused to start (2026-12-03). **The boot check is still the
+  guard** — this only picks a file.
+- **Which key reaches which service** (the active local env file): `INTERNAL_API_KEY` is the LOCAL dev server's
   `/jobs` key (neither Render service accepts it — checked 2026-09-28); `FINANCIAL_INTERNAL_API_KEY` →
   financial service `/jobs` (moosii-financial-backend.onrender.com); there is no local key for the Moosii
   service's `/jobs`; `MOOSII_DB_URL` / `FINANCIAL_DB_URL` / `ONWARD_DB_URL` (once the project exists)

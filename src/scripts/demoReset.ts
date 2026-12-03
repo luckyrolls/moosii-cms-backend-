@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import { Client } from "pg";
 import {
   DEMO_PERSONAS, RESET_TABLES, SELECT_COLUMNS, FACT_COLUMNS, parseArgs, rowsToDelete, isProtectedSeed, moosiesAfterReset,

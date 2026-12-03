@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import { GoogleGenAI } from "@google/genai";
 
 const PROMPT = "A warm minimalist illustration of a parent and baby in a sunny room, cream background.";

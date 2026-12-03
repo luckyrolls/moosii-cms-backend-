@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import { getImageGenerator } from "../imagegen";
 import { uploadImage } from "./upload";
 

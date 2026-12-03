@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../lib/loadEnv";
 import { getLLMClient } from "./index";
 import { assembleImagePrompt } from "../prompts/assemble";
 

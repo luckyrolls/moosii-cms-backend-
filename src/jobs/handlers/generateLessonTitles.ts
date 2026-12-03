@@ -10,6 +10,12 @@ import {
   type TitlesSummary,
 } from "../../lib/lessonTitles";
 import type { Job } from "../registry";
+import {
+  titlesLessonOutcome,
+  tallyTitlesLessons,
+  type TitlesLesson,
+  type TitlesLessonTally,
+} from "../../lib/titlesScope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -90,39 +96,61 @@ type ScopedLesson = {
 //                                  though its description is still empty.
 //
 // Anything outside that is reported as skipped rather than silently dropped.
-async function loadScope(track_id: string, only?: string[]): Promise<ScopedLesson[]> {
+//
+// ⚠ THE RULE NOW LIVES IN `titlesLessonOutcome` (src/lib/titlesScope.ts) and the filtering is
+// done in code rather than as PostgREST predicates. The `planned` set is IDENTICAL — the pure
+// function applies the same five conditions in the same order, and its tests pin that. It moved
+// because the pipeline's dry run has to count lessons by outcome (planned / already titled /
+// out of scope), and a second query shaped like this one by hand would drift from it.
+//
+// The read is now "every lesson on the track" instead of a pre-filtered set. That is one
+// unfiltered select over a few hundred rows at most, and it is what lets ONE read answer both
+// the scope and the tally.
+async function loadAllForTitles(
+  track_id: string,
+  only?: string[]
+): Promise<Array<ScopedLesson & TitlesLesson>> {
   let q = db
     .from("lessons")
-    .select("id, internal_name, lesson_name, description, min_child_age, max_child_age, priority")
+    .select(
+      "id, internal_name, lesson_name, description, archived_at, is_published, " +
+        "min_child_age, max_child_age, priority"
+    )
     .eq("track_id", track_id)
-    .is("archived_at", null)
-    .eq("is_published", false)
-    .is("description", null)
-    .not("internal_name", "is", null)
     .order("priority", { ascending: true });
   if (only && only.length > 0) q = q.in("internal_name", only);
 
   const { data, error } = await q;
-  if (error) throw new Error(`Failed to load the track's untitled lessons: ${error.message}`);
+  if (error) throw new Error(`Failed to load the track's lessons: ${error.message}`);
+  return (data ?? []) as Array<ScopedLesson & TitlesLesson>;
+}
 
-  // The lesson_name = internal_name guard, applied in code (PostgREST cannot compare two
-  // columns in a filter).
-  return ((data ?? []) as Array<ScopedLesson & { description: string | null }>).filter(
-    (l) => l.lesson_name === l.internal_name
-  );
+async function loadScope(track_id: string, only?: string[]): Promise<ScopedLesson[]> {
+  const all = await loadAllForTitles(track_id, only);
+  return all.filter((l) => titlesLessonOutcome(l) === "planned");
 }
 
 /**
  * How many lessons the titles stage would actually title on this track, right now.
  *
- * EXPORTED SO THE PIPELINE'S DRY RUN CANNOT DISAGREE WITH THE RUN. It calls `loadScope`, the
- * one definition of that scope (not archived, not published, `description IS NULL`, and
- * `lesson_name` still equal to `internal_name`) — a second query shaped like it by hand is
- * exactly the drift this avoids. 0 means the stage reports "No untitled lessons on this track"
- * and makes no AI call at all, which is what the estimate must show.
+ * EXPORTED SO THE PIPELINE'S DRY RUN CANNOT DISAGREE WITH THE RUN. 0 means the stage reports
+ * "No untitled lessons on this track" and makes no AI call at all, which is what the estimate
+ * must show.
  */
 export async function untitledLessonCount(track_id: string): Promise<number> {
   return (await loadScope(track_id)).length;
+}
+
+/**
+ * The titles stage's lessons, tallied by outcome, from the SAME read and the SAME rule the run
+ * uses. This is the titles half of the pipeline dry run's per-stage lesson block.
+ *
+ * Unlike the content and image stages, the three buckets here always sum to `lessons_in_track`:
+ * a lesson is one lesson, so it lands in exactly one bucket, whereas a lesson can hold a mix of
+ * planned and already-done UNITS.
+ */
+export async function titlesLessonTally(track_id: string): Promise<TitlesLessonTally> {
+  return tallyTitlesLessons(await loadAllForTitles(track_id));
 }
 
 async function loadTitlesPromptRow(): Promise<TitlesPromptRow> {

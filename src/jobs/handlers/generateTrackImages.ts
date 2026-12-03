@@ -87,6 +87,13 @@ const CONCURRENCY = parseInt(process.env.BATCH_CONCURRENCY ?? "2", 10);
 // proofs can assert the plan without generating images.
 export type ImagePlan = {
   plan: ImageUnit[];
+  /**
+   * Slots the gate reported as ALREADY DONE (`plan:false, skip:null, done:true` —
+   * approvalSafety.ts): the card already holds a candidate or approved image. Recorded so a dry
+   * run can report "left alone" without re-deriving it; NOT in `skipped_by_reason`, which
+   * counts refusals only, and ignored by the executor.
+   */
+  already_done: PlannedUnit[];
   skipped_no_content: number;
   skipped_by_reason: Record<SkipReason, number>;
   lessons: LessonRow[];
@@ -102,7 +109,7 @@ export async function planTrackImages(
   opts: { onlyEditoriallyApproved?: boolean } = {}
 ): Promise<ImagePlan> {
   const empty: ImagePlan = {
-    plan: [], skipped_no_content: 0, skipped_by_reason: tallySkips([]),
+    plan: [], already_done: [], skipped_no_content: 0, skipped_by_reason: tallySkips([]),
     lessons: [], skipped: [],
     editorial: { lessons_eligible: 0, lessons_without_editorial_approval: 0 },
   };
@@ -203,6 +210,7 @@ export async function planTrackImages(
   const plan: ImageUnit[] = [];
   const reasons: (SkipReason | null)[] = [];
   const skippedUnits: SkippedUnit[] = [];
+  const doneUnits: PlannedUnit[] = [];   // ALREADY DONE (the slot already holds an image)
   for (const ss of subSegs) {
     const lessonId = segLesson.get(ss.seg_id) ?? null;
     const ref = `image:${ss.id}`;
@@ -218,10 +226,12 @@ export async function planTrackImages(
     if (d.plan && lessonId) plan.push({ sub_segment_id: ss.id, ref, lesson_id: lessonId });
     reasons.push(d.skip);
     if (d.skip) skippedUnits.push({ kind: "image", ref, lesson_id: lessonId, reason: d.skip });
+    if (d.done) doneUnits.push({ kind: "image", ref, lesson_id: lessonId });
   }
   const skipped_by_reason = tallySkips(reasons);
   return {
     plan,
+    already_done: doneUnits,
     skipped_no_content: skipped_by_reason.no_content,
     skipped_by_reason,
     lessons: lessonRows,

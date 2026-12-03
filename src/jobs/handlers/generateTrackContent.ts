@@ -145,6 +145,14 @@ const CONCURRENCY = parseInt(process.env.BATCH_CONCURRENCY ?? "2", 10);
 // (the resume story) is inspectable.
 export type ContentPlan = {
   plan: Unit[];
+  /**
+   * Units the gate reported as ALREADY DONE (`plan:false, skip:null, done:true` —
+   * approvalSafety.ts) rather than refused: in fill_missing, a segment that already has cards
+   * or questions. Recorded here so a dry run can say "40 lessons left alone" without the
+   * caller re-deriving it from the content tables; it is NOT in `skipped_by_reason`, which
+   * counts refusals only, and the executor ignores it.
+   */
+  already_done: PlannedUnit[];
   skipped_approved: number;
   skipped_by_reason: Record<SkipReason, number>;
   // SLICE A2 — the records the per-lesson report and the preview are built from.
@@ -269,6 +277,7 @@ export async function planTrackContent(
   const plan: Unit[] = [];
   const reasons: (SkipReason | null)[] = [];
   const skippedUnits: SkippedUnit[] = [];
+  const doneUnits: PlannedUnit[] = [];   // ALREADY DONE, not refused — see ContentPlan.already_done
   const OPEN: LessonGate = {
     published: false, archived: false, kind: "lesson", editorially_approved: false,
   };
@@ -295,6 +304,7 @@ export async function planTrackContent(
     if (c.skip) {
       skippedUnits.push({ kind: "content", ref: contentRef, lesson_id: seg.lesson_id, reason: c.skip });
     }
+    if (c.done) doneUnits.push({ kind: "content", ref: contentRef, lesson_id: seg.lesson_id });
 
     if (quizzes) {
       const count = quizCount.get(seg.id) ?? 0;
@@ -314,11 +324,13 @@ export async function planTrackContent(
       if (q.skip) {
         skippedUnits.push({ kind: "quiz", ref: quizRef, lesson_id: seg.lesson_id, reason: q.skip });
       }
+      if (q.done) doneUnits.push({ kind: "quiz", ref: quizRef, lesson_id: seg.lesson_id });
     }
   }
   const skipped_by_reason = tallySkips(reasons);
   return {
     plan,
+    already_done: doneUnits,
     skipped_approved: skipped_by_reason.approved_content + skipped_by_reason.approved_images,
     skipped_by_reason,
     lessons: lessonRows,
