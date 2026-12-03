@@ -22,11 +22,14 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 140** (main);
-**no gaps** — 138, 139 and 140 are all applied, though out of order (139, 140, then 138). All
-three are independent one-off data fixes on different tracks — 138 deleted the legacy Speech
-track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order did
-not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward;
+(Current APPLIED high-water, per project from 069: **financial 141 · Moosii 140** (main);
+**no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
+138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
+Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
+did not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward,
+which is why financial goes 137 → 141 with nothing missing. **141 is SHARED and is APPLIED on
+financial only so far — Moosii waits for its own go** (Mark's rule: financial first, then stop and
+report), so Moosii's main high-water stays 140 until then;
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1736,7 +1739,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   sequences, 60 functions, 356 policies, 96 triggers; function-body and policy fingerprints equal;
   137's guard `b5e30823…`; zero rows). **Privileges did NOT match** — see 000a.
 - **141 — three unique indexes that make the import's duplicates impossible** —
-  **DRAFT (pending apply).** SHARED (financial · onward · Moosii). ADDITIVE: three
+  **APPLIED financial (2026-12-02) · DRAFT on Moosii (pending its own go) · onward inherits it
+  through the dump.** SHARED (financial · onward · Moosii). ADDITIVE: three
   `CREATE INDEX` + three `COMMENT`, no rows read or written. The PRE-CHECK refuses if any of the
   three indexes already exists OR if any existing row would conflict, so the file either installs
   all three or changes nothing.
@@ -1779,10 +1783,18 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   and Moosii, all three conflict classes) — which is what makes this ADDITIVE rather than REVIEW
   REQUIRED.
   **Rehearsed on financial 2026-12-02** (whole file, `COMMIT` → `ROLLBACK`,
-  `-v ON_ERROR_STOP=1`): `141 PRE-CHECK ok on domain financial: none of the three indexes exist,
-  and 0 conflicts in all three` → `CREATE INDEX`/`COMMENT` ×3 → `141 VERIFY ok: 3 valid unique
-  indexes created; normalisation folds case, NBSP, spacing and curly quotes (verified against the
-  index's own expression); 13 live lessons, 0 rows written` → `ROLLBACK`.
+  `-v ON_ERROR_STOP=1`) before the apply, per the rehearsal rule below.
+  **Financial 2026-12-02** (go from Mark in the build brief; identity confirmed:
+  `system_identifier` 7678069749886157684, domain `financial`, PG 17.6; file = HEAD, committed
+  before the apply): apply OK — `141 PRE-CHECK ok on domain financial: none of the three indexes
+  exist, and 0 conflicts in all three (lessons normalised handle / track name+group / active
+  pipelines) — so this apply is ADDITIVE` → `CREATE INDEX` + `COMMENT` ×3 → `141 VERIFY ok: 3
+  valid unique indexes created; normalisation folds case, NBSP, spacing and curly quotes (verified
+  against the index's own expression); 13 live lessons, 0 rows written` → `COMMIT`.
+  Post-apply read-only: all three indexes present, `indisunique` and `indisvalid`, on `lessons`,
+  `tracks` and `jobs`; the lessons index's definition still carries the `chr(8217)` fold (so no
+  encoding damage); **134's `lessons_track_internal_name_active_uq` intact alongside it**; 13 live
+  lessons, 7 tracks, domain still `financial` — nothing written.
   **CODE DEPENDENCY — one-way only.** The backend tolerates this file not being applied: the
   normalised existence check and the response counts work without it and the 409 mappings simply
   never fire. What must NOT happen is the reverse — code WITHOUT the normalised existence check
