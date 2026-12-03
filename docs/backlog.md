@@ -5,6 +5,41 @@ An item leaves this file when it ships (record it in `api-contract.md` / `migrat
 
 ## P1
 
+### Re-importing a populated track silently duplicates every lesson
+**Why:** invariant 9's idempotency key is `(track_id, lesson_name)` (061's partial unique index,
+062's `ON CONFLICT` target), but `lesson_name` is the **parent-facing title the LLM writes fresh on
+every run**. Import the same sheet into the same track twice and the second pass proposes 16 new
+titles, hits no conflict, and inserts 16 duplicate lessons — each one then generating a full segment
+(98 cards + 16 quiz questions) at full LLM cost. This is not hypothetical: it happened to
+`Fine Motor | Typical Dev` (9f15b0ff), imported 2026-07-25 and again 2026-12-02, and migration 140
+deleted the older half. The sheet's Short Title *is* stable and *is* carried — into `internal_name`,
+which is not the conflict target, and which pre-Dec-2026 rows do not even hold (062 falls back to
+`lesson_name` when the caller supplies none, so July's `internal_name` is itself a generated title).
+So no existing key could have caught it, and a third import would add 16 more.
+**What:** decide the identity rule and enforce it structurally, not in a prompt. Options, cheapest
+first: (a) have `POST /tracks/import` REFUSE, or require an explicit `allow_duplicates`, when the
+target track already holds unarchived lessons — a single guard in the route, catches the real
+mistake without touching the schema; (b) make the import always send the sheet Short Title as
+`internal_name` **and** add a partial unique index on `(track_id, internal_name) WHERE archived_at
+IS NULL`, giving a second conflict target that is stable across runs — needs a backfill decision for
+the rows whose `internal_name` is a generated title; (c) both. (a) is the one that stops the bleeding.
+Note the CMS picker also needs the `id`-keying fix (flagged to the moosii-cms seat) — a namesake
+track and a duplicated track are the two halves of the same confusion.
+
+### Storage orphans left by migration 140 (and by any SQL content delete)
+**Why:** 140 deleted 101 `content_images` rows and their 98 cards in SQL, which leaves **101 image
+files under `illustrations/…` in the `lessons` bucket and 3 `image_assets` rows** with nothing
+referencing them. The ONLY path that cleans storage is the backend's `purgeImagesForSubSegments`
+(`src/storage/purgeImages.ts`), which must remove the storage object BEFORE the DB rows; a migration
+cannot call it, and an apply is the only sanctioned write to a live database, so 140 did the DB half
+and accepted the leak. Pure bloat — no correctness impact, and the P0001 trigger that would once
+have made this loud was dropped by 054.
+**What:** a reconciliation sweep that lists `storage.objects` under the `lessons` bucket with no
+matching `content_images.storage_path`, and `image_assets` rows no `sub_segments.image` points at,
+then removes them through the backend (service role) rather than SQL. Worth doing as a small admin
+route or one-off script so it covers the ~130 MB of other known image bloat at the same time (see
+the `ai_generation_log` base64 item). Until then the orphans are harmless.
+
 ### Moosii storage: blanket `allow_all` policies
 **Why:** Moosii has two storage policies with no condition, for role `public` and every command:
 `allow_all` on `storage.buckets` and `allow_all` on `storage.objects`. Policies are OR-ed, so anyone

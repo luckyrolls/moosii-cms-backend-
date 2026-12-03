@@ -22,11 +22,11 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 139** (main);
-⚠ **Moosii has a GAP: 139 is applied, 138 is committed but NOT applied.** The two are
+(Current APPLIED high-water, per project from 069: **financial 137 · Moosii 140** (main);
+⚠ **Moosii has a GAP: 139 and 140 are applied, 138 is committed but NOT applied.** All three are
 independent one-off data fixes on different tracks — 138 deletes the legacy Speech track, 139
-unarchived the legacy Sleep track — so the out-of-order apply is safe. **138 and 139 are both
-Moosii-only** and never run on financial or onward;
+unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the out-of-order apply is
+safe. **138, 139 and 140 are all Moosii-only** and never run on financial or onward;
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1587,6 +1587,67 @@ Main track:
   default arm of every plan, and `3caf78fa` is NOT added — see 139's entry for the same gap.
   **UNDO:** none for the row identity; the full column values are in the file header, and an
   explicit id on re-insert restores the FK graph.
+- **140 — delete the JULY Fine Motor cohort (the duplicate half of a double-imported track)** —
+  **MOOSII ONLY · APPLIED Moosii (2026-12-02).** DESTRUCTIVE AND IRREVERSIBLE — 16 lessons and all
+  their content removed. No DDL.
+  **WHY.** `Fine Motor | Typical Dev` (9f15b0ff) held **32 lessons where Michelle's sheet has 16**.
+  It was imported twice — JULY `2026-07-25 12:23:54.976036+00` (priority 110..260) and DEC02
+  `2026-12-02 21:12:00.834635+00` (priority 300..660) — and both cohorts are the SAME 16 skills in
+  the SAME sheet order, each with a full generated segment (98 cards + 16 quiz questions). Proven by
+  a 1:1 pairing on sheet order: July "Spotting the Baby Grip: Palmer Grasp Reflex" = Dec02 "Palmer
+  Grasp Reflex", for all 16.
+  **WHY NOTHING STOPPED THE SECOND IMPORT** (root cause, NOT fixed by this file — see
+  `docs/backlog.md`): invariant 9's idempotency key is `(track_id, lesson_name)` and `lesson_name`
+  is the parent-facing title the LLM writes FRESH every run (July "Spotting the Baby Grip: Palmer
+  Grasp Reflex" vs Dec02 "Discovering the first baby grip"). 062's insert-or-select saw no conflict
+  and inserted all 16. The sheet's stable Short Title lands in `internal_name`, which is not 061's
+  conflict target — and July's rows do not carry it at all (that import supplied none, so 062's
+  `coalesce(nullif(btrim(l.internal_name),''), l.lesson_name)` fell back to the generated title).
+  **No key could have matched, and a third import would add 16 more.**
+  **WHY JULY WENT.** Dec02's `internal_name` is the sheet Short Title verbatim (July's traces to
+  nothing); Dec02 carries the AGE BANDS from the weeks column, `min_child_age` 0,0,0,1 for 0/2/4/8
+  weeks, where **every** July lesson is 0; and Dec02 was generated on the current prompt stack. Cost
+  of dropping July: 3 approved images on one lesson (Palmer Grasp Reflex, cards 1/3/5) and 6
+  `content_findings`. Same tone row (67a24417) and comparable card counts, so no voice difference.
+  **HOW.** The cohort is a **FROZEN 16-id list**, not a `created_at` predicate, so what runs cannot
+  drift between writing and applying. Deletes bottom-up with every row count ASSERTED. All the FKs
+  are CASCADE, so the order is not strictly required — it exists so each count can be checked and so
+  every AFTER trigger fires while its parent row still exists.
+  Verified inert or harmless on Moosii before applying: `content_edit_policy_guard` returns NULL
+  unless the domain is financial or onward (it WOULD have blocked this there, and only for a
+  published lesson); `sub_segments_reset_review` → `recompute_seg_status` lands on `'pending'` via
+  `seg_status_derived`'s zero-card arm, which 131's derived-only guard accepts, and is a no-op on an
+  already-deleted segment; the `with_quiz` sync triggers are no-ops (invariant 10, all false); and
+  the P0001 storage trigger invariant 5 warns about was dropped by **054**, so deleting
+  `content_images` in SQL cannot raise. Zero rows in every user-facing table (`completed_items`,
+  `user_lesson_progress`, `starred_items`, `quiz_response`, `quiz_user_progress`,
+  `user_activity_followups`, `lesson_tags`, `lesson_source_documents`, `questions_legacy`) and in
+  both `fact_entry_map` RESTRICT FKs — all asserted in the PRE-CHECK, plus a generic
+  `pg_constraint` sweep of every FK pointing at `lessons`.
+  Moosii 2026-12-02 (go from Mark; identity confirmed: `current_user` = postgres, system_identifier
+  7481590244898220655, domain moosii, PG 15.8; file = HEAD). **Rehearsed first against live with
+  `COMMIT` → `ROLLBACK`** — PRE-CHECK ok, all seven counts exact, VERIFY ok, 32 lessons still there
+  afterwards. Apply OK — `140 PRE-CHECK ok: domain=moosii, Fine Motor | Typical Dev holds 32 lessons
+  (16 July @ … + 16 Dec02 @ …); July cohort is 16 frozen ids, none published, all cards draft, all
+  segments pending, no unexpected or RESTRICT references` → steps `6 content_findings`,
+  `101 content_images (3 approved + 98 candidate)`, `64 quiz_answers`, `16 quiz_questions`,
+  `98 sub_segments`, `16 segments`, `16 lessons` → `140 VERIFY ok: … now holds 16 lessons (the Dec02
+  sheet cohort), 98 cards, 16 quiz questions, all draft/pending, with_quiz false; track still
+  live+unarchived and in new_user_tracks; no July row or orphan remains` → `COMMIT`.
+  Post-apply read-only: 16 lessons, all at `2026-12-02 21:12`, the 16 `internal_name`s matching the
+  sheet in priority order with bands 0,0,0,1; 98 cards, 16 quiz questions, 98 `content_images`;
+  **0 orphan segments, 0 orphan cards**; and **every live unarchived track with lessons now reports
+  exactly ONE import batch** (Adoption 7, Bottle Feeding 6, Fine Motor 16, Gross Motor 16, Military
+  1, Postpartum Depression 6, Safety 16, Sleep 16, Speech & Language 16). No types regen (no column
+  or table change).
+  ⚠ **ACCEPTED CONSEQUENCE — orphaned storage.** 101 image files under `illustrations/…` in the
+  `lessons` bucket and 3 `image_assets` rows are left behind. `sub_segments_image_fkey` is ON DELETE
+  RESTRICT on the PARENT side (`sub_segments.image` → `image_assets.url`), so it did not block
+  deleting the cards; those rows simply stopped being referenced. The tidy path is the backend's
+  `purgeImagesForSubSegments` (`src/storage/purgeImages.ts`), which removes the storage object BEFORE
+  the DB rows — but that is backend code and an apply is the only sanctioned write to a live
+  database, so this file did the DB half only. Filed in `docs/backlog.md`.
+  **UNDO:** NONE. A hard delete of generated content — no archival flag, no copy kept.
 - **139 — unarchive `Sleep | Typical Dev` (e76d8561) so it shows in the live catalog** —
   **MOOSII ONLY · APPLIED Moosii (2026-12-02).** One row, one column: `archived_at` → NULL.
   128 archived it with the rest of Michelle's July "Typ Dev" set; on 2026-12-02 22:44:08 Mark set
@@ -1611,8 +1672,8 @@ Main track:
   default arm (CROSS JOINed in `user_active_tracks_for_user`: 037:59, 045:50, 074:167, 119:177) and
   it still names the EMPTY July originals. The two tracks rebuilt as NEW rows carry content that
   reaches nobody through that arm: `b27a8728` Gross Motor (16 lessons) and `3caf78fa` Speech
-  (16 lessons) are absent from it, while the revived originals (Fine Motor 32, Safety 16) are
-  wired correctly. Reconciling that list against the tracks that actually hold content is unscheduled
+  (16 lessons) are absent from it, while the revived originals (Fine Motor 16 — 32 until 140
+  de-duplicated it, Safety 16) are wired correctly. Reconciling that list against the tracks that actually hold content is unscheduled
   work — see `docs/backlog.md`.
 - **137 — admit the `onward` domain: widen the domain CHECK; onward BLOCKS published edits** —
   **APPLIED financial (2026-12-02) · APPLIED Moosii (2026-12-02).** REVIEW REQUIRED (DROP/ADD CHECK + function
