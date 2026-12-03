@@ -68,18 +68,26 @@ backend-only; admin policy for CMS-direct; signed-in read for `topics`. Drop the
 `user_active_tracks_for_user` (`037:59`, `045:50`, `074:167`, `119:177`) and filtered on archival
 only. Migration 128's backfill swept Michelle's seven July-2026 "Typ Dev" tracks into `legacy` +
 archived, and the default-arm list still points at those shells. Where a track was **revived** the
-wiring is right (Fine Motor `9f15b0ff`, 32 lessons; Safety `8a295f49`, 16 — both in the list).
-Where a **new** track was created instead, the content is orphaned from the arm: `b27a8728` Gross
-Motor (16 lessons, images complete) and `3caf78fa` Speech & Language (16 lessons) are NOT in
-`new_user_tracks`, while the empty `3e2203cc` Gross Motor still is. That is 32 lessons that reach
-nobody through the default arm. Found 2026-12-02 while applying 139. Harmless today only because
-no real users exist (invariant 3) — it is a silent wiring error, not a visible failure.
+wiring is right — as of 2026-12-02, Fine Motor `9f15b0ff` (16 lessons after 140), Safety
+`8a295f49` (16) and Sleep `e76d8561` (16, unarchived by 139 and since imported) are all in the
+list, live and holding content. Where a **new** track was created instead, the content is orphaned
+from the arm:
+- **Gross Motor** — the arm names the EMPTY legacy `3e2203cc`; the built `b27a8728` (16 lessons,
+  images complete) is absent.
+- **Speech & Language** — absent entirely. 138 deleted the legacy row's arm entry along with the
+  track, and `3caf78fa` (16 lessons) was deliberately not added in its place.
+
+That is 32 lessons reaching nobody through the default arm. The remaining legacy entries are
+archived and therefore inert, except two that are archived but hold lessons (`Baby Sleep - mm` 8,
+`Parental Sleep Problems` 5) — also filtered out by archival, so harmless. Three live entries are
+empty shells (Cognitive `c13d8112`, Social/Emotional/Sensory `351aaa24`, New Parents `dcb7be0d`).
+Found 2026-12-02 while applying 139; re-measured after 138 and 140. Harmless today only because no
+real users exist (invariant 3) — it is a silent wiring error, not a visible failure.
 **What:** decide the rule first — either keep reviving originals (which keeps Michelle's
 spreadsheet hyperlinks resolving, since they carry the old ids) or accept new rows and reconcile
 the list. Then one Moosii migration to repoint/add the `new_user_tracks` rows for the tracks that
-actually hold content, and drop the entries for shells that stay empty. Of the ten legacy entries,
-nine are archived (so inert) and one — Sleep `e76d8561` — is now live and unarchived by 139,
-awaiting its import. There is no backend route and no CMS surface for this table today, so a
+actually hold content, and drop the entries for shells that stay empty. The concrete minimum is two
+rows: repoint Gross Motor at `b27a8728` and add Speech `3caf78fa`. There is no backend route and no CMS surface for this table today, so a
 migration is the only path; worth asking whether it needs a CMS surface at all.
 
 ### Revoke anon on the two `renumber_track_*` functions (hygiene)

@@ -23,10 +23,10 @@ Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
 (Current APPLIED high-water, per project from 069: **financial 137 · Moosii 140** (main);
-⚠ **Moosii has a GAP: 139 and 140 are applied, 138 is committed but NOT applied.** All three are
-independent one-off data fixes on different tracks — 138 deletes the legacy Speech track, 139
-unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the out-of-order apply is
-safe. **138, 139 and 140 are all Moosii-only** and never run on financial or onward;
+**no gaps** — 138, 139 and 140 are all applied, though out of order (139, 140, then 138). All
+three are independent one-off data fixes on different tracks — 138 deleted the legacy Speech
+track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order did
+not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward;
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1574,7 +1574,7 @@ Main track:
   any `'stopped'` rows, or the re-add refuses — re-add the four-value CHECK, then
   `ALTER TABLE public.jobs DROP COLUMN IF EXISTS stop_requested_at;`
 - **138 — delete the legacy `Speech & Language | Typical Dev` track (767a1d87)** —
-  **MOOSII ONLY · COMMITTED, NOT APPLIED (draft).** REVIEW REQUIRED: three row DELETEs, no DDL,
+  **MOOSII ONLY · APPLIED Moosii (2026-12-02).** REVIEW REQUIRED: three row DELETEs, no DDL,
   not reversible as the same row. 128's backfill swept this empty shell into `legacy` + archived;
   the real Speech curriculum is now `3caf78fa` (16 lessons, imported 2026-12-02). A manual delete
   failed on two references — `questionnaire_answer_actions` 8bd49863 (RESTRICT; `add_track` on the
@@ -1583,6 +1583,22 @@ Main track:
   / 0 `questionnaire_responses_tracks`, pins both dependents by id, sweeps EVERY FK targeting
   `tracks` for any other reference, and requires the replacement track to exist with lessons.
   Dry-run of the PRE-CHECK alone against live Moosii inside `BEGIN TRANSACTION READ ONLY` passed.
+  ⚠ **A FULL REHEARSAL CAUGHT A BUG THE PRE-CHECK DRY RUN COULD NOT.** `RAISE EXCEPTION '138
+  VERIFY: track % still present'` had a placeholder and no argument. PL/pgSQL compiles a DO block
+  WHOLE, so it raised `too few parameters specified for RAISE` at compile time on every run,
+  whether or not that branch would be taken — the three DELETEs ran and then VERIFY failed. The
+  earlier dry run had exercised the PRE-CHECK block ONLY, so it never compiled the VERIFY block.
+  Fixed in its own commit before applying, then re-rehearsed clean. **Lesson: rehearse the WHOLE
+  file with `COMMIT` → `ROLLBACK`, not just the PRE-CHECK** — see "Applying a new migration".
+  Moosii 2026-12-02 (go from Mark; identity confirmed: `current_user` = postgres, system_identifier
+  7481590244898220655, domain moosii; file = HEAD). Rehearsed with `COMMIT` → `ROLLBACK` first.
+  Apply OK — `138 PRE-CHECK ok: domain=moosii, track=767a1d87 (Speech & Language | Typical Dev)
+  0 lessons / 0 users, dependents 1+1, replacement 3caf78fa has 16 lesson(s)` → `DELETE 1` ×3 →
+  `138 VERIFY ok: track gone, 0 dangling refs, questionnaire+answer intact, new_user_tracks now 12
+  row(s)` → `COMMIT`. Post-apply read-only: the track, the `questionnaire_answer_actions` row and
+  the `new_user_tracks` row are all gone; questionnaire `be4def92` and answer `01c0466b` both
+  intact; exactly ONE track named Speech remains (`3caf78fa`, live, 16 lessons). No types regen
+  (no column or table change).
   **Consequence accepted by Mark:** removing the `new_user_tracks` row takes Speech out of the
   default arm of every plan, and `3caf78fa` is NOT added — see 139's entry for the same gap.
   **UNDO:** none for the row identity; the full column values are in the file header, and an
@@ -1870,6 +1886,19 @@ Prompt track:
 
 Mark may still apply a file by hand in the SQL editor; the entry then flips only on his
 confirmation that he ran it.
+
+### RULE: rehearse the WHOLE file with `COMMIT` → `ROLLBACK`, not just the PRE-CHECK
+Before applying a data migration, copy it to the scratchpad with `sed 's/^COMMIT;$/ROLLBACK;/'`
+and run that against the target with `-v ON_ERROR_STOP=1`. Every block compiles and executes, every
+row count and assertion is exercised, and nothing commits. Then confirm the data is unchanged.
+**A PRE-CHECK-only dry run is not enough, and 138 is why.** Its VERIFY block held
+`RAISE EXCEPTION '… track % still present'` — a placeholder with no argument. **PL/pgSQL compiles
+a `DO` block whole**, so that raised `too few parameters specified for RAISE` at compile time on
+every run, whether or not the branch would be taken: the DELETEs ran and then VERIFY failed. The
+earlier dry run had wrapped the PRE-CHECK block alone in `BEGIN TRANSACTION READ ONLY`, so the
+VERIFY block was never compiled and the bug survived to the apply. A full rehearsal found it in
+one run. (A rehearsal writes WAL and rolls back — it commits nothing, and it is the one exception
+to "non-apply sessions are read-only".)
 
 Migrations are written idempotent where practical (`IF NOT EXISTS`,
 `ON CONFLICT DO NOTHING`, `CREATE OR REPLACE`) so a re-run is safe.
