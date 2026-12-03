@@ -182,7 +182,7 @@ DECLARE
   v_left text := '';
 BEGIN
   IF EXISTS (SELECT 1 FROM public.tracks WHERE id = v_tid) THEN
-    RAISE EXCEPTION '138 VERIFY: track % still present';
+    RAISE EXCEPTION '138 VERIFY: track % still present', v_tid;
   END IF;
   IF EXISTS (SELECT 1 FROM public.questionnaire_answer_actions WHERE id = '8bd49863-93da-47d6-ad4e-3cdc0d8799fe') THEN
     RAISE EXCEPTION '138 VERIFY: the questionnaire_answer_actions row survived';
