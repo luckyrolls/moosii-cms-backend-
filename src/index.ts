@@ -63,7 +63,8 @@ app.use("/sub-segments", jwtAuthMiddleware, subSegmentsRouter);
 app.use("/segments", jwtAuthMiddleware, segmentsRouter);
 app.use("/content-images", jwtAuthMiddleware, contentImagesRouter);
 app.use("/lessons", jwtAuthMiddleware, lessonsRouter);
-// POST /tracks/import — the spreadsheet import (admin JWT, same gate as /lessons).
+// POST /tracks/import       — the spreadsheet import (admin JWT, same gate as /lessons).
+// POST /tracks/:id/pipeline — start a track_pipeline on a track that already exists.
 app.use("/tracks", jwtAuthMiddleware, tracksRouter);
 app.use("/voice-lint-rules", jwtAuthMiddleware, voiceLintRulesRouter);
 app.use("/tones", jwtAuthMiddleware, tonesRouter);

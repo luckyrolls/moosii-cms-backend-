@@ -142,9 +142,13 @@ test("a second pipeline on the same track is refused 409 pipeline_in_progress", 
     if (pre.ok) return;
     assert.equal(pre.status, 409);
     assert.equal(pre.code, "pipeline_in_progress");
+    // Destructured from pipelineInProgressError's body, so the precondition's 409 and the
+    // index-race 409 cannot carry different fields. `blocking_pipeline_job_id` is the same
+    // value under the name the IMPORT's 200 uses (src/lib/activePipeline.ts says why).
     assert.deepEqual(pre.details, {
       track_id: "track-1",
       pipeline_job_id: "job-7",
+      blocking_pipeline_job_id: "job-7",
       pipeline_job_status: "running",
     });
   });

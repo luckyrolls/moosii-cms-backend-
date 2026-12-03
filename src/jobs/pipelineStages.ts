@@ -278,6 +278,66 @@ export function pipelineUnitCounts(opts: {
   };
 }
 
+/**
+ * Units a pipeline will run on a track whose lessons ALREADY EXIST, given what the real
+ * planners found. The sibling of `pipelineUnitCounts` above, and the difference is the point:
+ *
+ *   pipelineUnitCounts            — IMPORT. The lessons do not exist yet, so content and quiz
+ *                                   are "one per lesson being created" and images are
+ *                                   lessons x the measured average.
+ *   pipelineUnitCountsFromPlan    — AN EXISTING TRACK. `planTrackContent` / `planTrackImages`
+ *                                   can be asked, so content, quiz and the KNOWN image slots
+ *                                   are counts, not multiplications.
+ *
+ * On a half-built track the two disagree enormously, and the planner is the one that is right:
+ * a `full` run over 47 lessons where 40 already have content is 7 content units, not 47.
+ *
+ * IMAGES ARE STILL PART-ESTIMATE, and the split says which part:
+ *   image_known     — slots the image planner can see today (their cards exist)
+ *   image_projected — content units x the cards-per-segment average, for cards THIS run will
+ *                     write and which therefore cannot be counted yet
+ * `image` is their sum, and `image_is_estimated` stays true because half of it is.
+ *
+ * PURE.
+ */
+export function pipelineUnitCountsFromPlan(opts: {
+  stages: readonly StageName[];
+  /** Content units the content planner would run (0 when the content stage is not in play). */
+  contentUnits: number;
+  /** Quiz units the content planner would run. */
+  quizUnits: number;
+  /** Image slots the image planner can already see. */
+  imageKnown: number;
+  /** Lessons still in the titles stage's scope — 0 means the titles call is skipped. */
+  untitledLessons: number;
+  cardsPerSegmentAvg: number | null;
+}): PipelineUnitCounts & { image_known: number; image_projected: number } {
+  const has = (s: StageName) => opts.stages.includes(s);
+  const content = has("content") ? opts.contentUnits : 0;
+  const quiz = has("content") ? opts.quizUnits : 0;
+  const avg = opts.cardsPerSegmentAvg;
+
+  // The titles stage makes ONE call for the whole track, and makes none at all when nothing is
+  // in its scope — `loadScope` returning empty is reported as "No untitled lessons on this
+  // track", not as a call. So the honest figure is 1 or 0, never 1-per-lesson.
+  const titles_calls = has("titles") && opts.untitledLessons > 0 ? 1 : 0;
+
+  const image_known = has("images") ? opts.imageKnown : 0;
+  // Only segments this run will FILL get projected slots. A segment that already has cards is
+  // in image_known already, so multiplying every lesson would double-count it.
+  const image_projected = has("images") && avg !== null ? Math.round(content * avg) : 0;
+
+  return {
+    titles_calls,
+    content,
+    quiz,
+    image: image_known + image_projected,
+    image_known,
+    image_projected,
+    image_is_estimated: true,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // STOP, the pure half. The read lives in stopFlag.ts (it needs the client); the DECISION lives
 // here, with the other pure decisions, so a pure test never has to import a database client.

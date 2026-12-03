@@ -61,13 +61,30 @@ export async function findActivePipelineJob(
 }
 
 /**
- * PURE. The 409 body for a blocked pipeline enqueue. One shape, so /jobs and Resume answer
- * identically and the CMS needs one handler.
+ * PURE. The 409 body for a blocked pipeline enqueue. One shape, so /jobs, Resume and
+ * POST /tracks/:id/pipeline answer identically and the CMS needs one handler.
+ *
+ * ⚠ THE JOB ID IS CARRIED UNDER **TWO** NAMES, both the same value, on purpose:
+ *   * `pipeline_job_id` — matches the 200 field `pipeline_job_id` that import and this route
+ *     return when a pipeline DOES start, so success and refusal read the same.
+ *   * `blocking_pipeline_job_id` — matches `blocking_pipeline_job_id` in the IMPORT's 200,
+ *     which is where a blocked pipeline is reported without a 409 (the lessons committed).
+ * Two names beats making the CMS learn which path it is on. Both are absent when the lookup
+ * could not name a job, which is why they are optional rather than nullable.
  */
 export function pipelineInProgressError(
   trackId: string,
   active: ActivePipelineJob | null
-): { error: { code: string; message: string; track_id: string; pipeline_job_id?: string; pipeline_job_status?: string } } {
+): {
+  error: {
+    code: string;
+    message: string;
+    track_id: string;
+    pipeline_job_id?: string;
+    blocking_pipeline_job_id?: string;
+    pipeline_job_status?: string;
+  };
+} {
   return {
     error: {
       code: "pipeline_in_progress",
@@ -76,7 +93,11 @@ export function pipelineInProgressError(
           `Wait for it, or stop it first — then this will start.`
         : `Track ${trackId} already has a queued or running pipeline. Wait for it, or stop it first.`,
       track_id: trackId,
-      ...(active && { pipeline_job_id: active.id, pipeline_job_status: active.status }),
+      ...(active && {
+        pipeline_job_id: active.id,
+        blocking_pipeline_job_id: active.id,
+        pipeline_job_status: active.status,
+      }),
     },
   };
 }

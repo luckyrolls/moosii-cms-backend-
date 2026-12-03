@@ -14,8 +14,24 @@ import {
 } from "../lib/trackImport";
 import { indexExistingByKey } from "../lib/importNormalise";
 import { isTrackNameViolation, isActivePipelineViolation } from "../lib/importConflicts";
-import { findActivePipelineJob } from "../lib/activePipeline";
-import { isPipelineName, stagesFor, pipelineUnitCounts } from "../jobs/pipelineStages";
+import { findActivePipelineJob, pipelineInProgressError } from "../lib/activePipeline";
+import {
+  isPipelineName,
+  stagesFor,
+  pipelineUnitCounts,
+  pipelineUnitCountsFromPlan,
+  type PipelineName,
+  type StageName,
+} from "../jobs/pipelineStages";
+import {
+  pipelineRequestProblems,
+  pipelineQuizzes,
+  pipelineTrackRefusal,
+  type PipelineTrackRow,
+} from "../lib/pipelineRequest";
+import { planTrackContent } from "../jobs/handlers/generateTrackContent";
+import { planTrackImages } from "../jobs/handlers/generateTrackImages";
+import { untitledLessonCount } from "../jobs/handlers/generateLessonTitles";
 import { loadEstimateBasis, estimateFor } from "../lib/batchEstimate";
 import {
   createLessonStubs,
@@ -254,10 +270,9 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   // the same segments. The content batch's OWN default stays false: this is the import's
   // choice, passed explicitly, not a change to the batch. The batch still never gives an
   // activity a quiz (`activity` skip reason), so "lessons only" needs nothing here.
-  const wantQuizzes =
-    wantPipelineName && stagesFor(wantPipelineName).includes("content")
-      ? payload.quizzes !== false
-      : payload.quizzes === true;
+  // SHARED with POST /tracks/:id/pipeline (src/lib/pipelineRequest.ts) so the default cannot
+  // differ between the two ways of starting the same job.
+  const wantQuizzes = pipelineQuizzes(wantPipelineName, payload.quizzes);
   let pipelineEstimate: Record<string, unknown> | null = null;
   if (wantPipelineName && plan.create.length > 0) {
     try {
@@ -592,6 +607,265 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
     // Present only when titles_job_skipped is 'pipeline_in_progress': the job that held the
     // track, so the CMS can link to it rather than telling the user to go looking.
     ...(blockingPipelineJobId && { blocking_pipeline_job_id: blockingPipelineJobId }),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The pipeline estimate for a track whose lessons already exist, built from THE REAL PLANNERS.
+//
+// Three reads, all of them the jobs' own: `untitledLessonCount` (the titles stage's scope),
+// `planTrackContent` (fill_missing, the mode the pipeline's content stage runs) and
+// `planTrackImages`. Only the stages in play are asked, so a `titles` run does not pay for two
+// plans it will not use.
+//
+// It THROWS on failure and the caller swallows it: an estimate is informational, and refusing
+// to start a pipeline because `ai_generation_log` could not be read would be the wrong trade —
+// the same rule the import's estimate follows.
+// ---------------------------------------------------------------------------
+async function pipelineEstimateForExistingTrack(
+  trackId: string,
+  opts: { pipeline: PipelineName; stages: readonly StageName[]; quizzes: boolean; onlyEditorial: boolean }
+): Promise<Record<string, unknown>> {
+  const { pipeline, stages, quizzes, onlyEditorial } = opts;
+  const basis = await loadEstimateBasis();
+
+  // The content planner's resume cutoff. `fill_missing` does not use it (nothing to resume
+  // past), but the signature wants it and "now" is what a fresh run would pass.
+  const batchCreatedAt = new Date().toISOString();
+
+  const [untitled, content, images] = await Promise.all([
+    stages.includes("titles") ? untitledLessonCount(trackId) : Promise.resolve(0),
+    stages.includes("content")
+      ? planTrackContent(trackId, { mode: "fill_missing", quizzes, batchCreatedAt })
+      : Promise.resolve(null),
+    stages.includes("images")
+      ? planTrackImages(trackId, { onlyEditoriallyApproved: onlyEditorial })
+      : Promise.resolve(null),
+  ]);
+
+  const contentUnits = content ? content.plan.filter((u) => u.type === "content").length : 0;
+  const quizUnits = content ? content.plan.filter((u) => u.type === "quiz").length : 0;
+  const imageKnown = images ? images.plan.length : 0;
+
+  const units = pipelineUnitCountsFromPlan({
+    stages,
+    contentUnits,
+    quizUnits,
+    imageKnown,
+    untitledLessons: untitled,
+    cardsPerSegmentAvg: basis.cards_per_segment?.avg ?? null,
+  });
+
+  // The titles call is passed THROUGH to estimateFor rather than added afterwards, so its
+  // tokens are counted too — the bug that made a titles-only estimate read `tokens_total: 0`.
+  const est = estimateFor(
+    { content: units.content, quiz: units.quiz, image: units.image, titles: units.titles_calls },
+    basis
+  );
+
+  return {
+    pipeline,
+    stages,
+    units,
+    ai_calls: est.ai_calls,
+    tokens_in: est.tokens_in,
+    tokens_out: est.tokens_out,
+    tokens_total: est.tokens_total,
+    by_unit: est.by_unit,
+    image_units_are_estimated: true,
+    // WHAT EACH STAGE WOULD SKIP, which on an existing track is most of the answer: "0 content
+    // units, 40 skipped because they already have content" is the sentence that stops a user
+    // worrying they are about to regenerate a finished track.
+    skipped: {
+      ...(content && {
+        content: { by_reason: content.skipped_by_reason, approved: content.skipped_approved },
+      }),
+      ...(images && { images: { by_reason: images.skipped_by_reason } }),
+      ...(stages.includes("titles") && { titles: { nothing_in_scope: untitled === 0 } }),
+    },
+    // False when a planned unit kind has no logged history: its average is 0, and a 0 shown as
+    // a figure reads as "free". `missing_basis` names which.
+    complete: est.complete,
+    missing_basis: est.missing_basis,
+    cards_per_segment: basis.cards_per_segment,
+    basis: { window_days: basis.window_days, window_from: basis.window_from, notes: basis.notes },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// POST /tracks/:id/pipeline — start a pipeline on a track that ALREADY EXISTS.
+//
+// WHY, given POST /tracks/import already starts one. Import's pipeline only ever runs on
+// lessons import just created: `titles_job_skipped: 'nothing_created'` is returned when a
+// re-import matched everything, and no pipeline starts. So a track whose lessons are already
+// in place — imported last week, or half-built and abandoned — had no way to be built out
+// except three separate job enqueues in the right order.
+//
+// It is the SAME job, handler and rules. This route composes nothing: it validates the request
+// with the shared `pipelineRequestProblems` (src/lib/pipelineRequest.ts, the import's own
+// rules), then enqueues one `track_pipeline` with the same input shape the import builds.
+//
+// WHY THIS IS SAFE TO RE-RUN. Every stage is already scope-limited to work that is not done:
+// titles takes only lessons still `description IS NULL` with `lesson_name = internal_name`
+// (generateLessonTitles.loadScope), content runs `fill_missing`, images skip approved slots. So
+// `full` on a finished track is a no-op that costs three cheap reads, not a regeneration. That
+// is also why the dry run below uses THE PLANNERS rather than lessons x an average.
+//
+// THE DRY RUN USES THE REAL PLANNERS (`planTrackContent` / `planTrackImages`) — the same ones
+// the jobs and `GET /tracks/:id/plan-preview` call. Import cannot: its lessons do not exist
+// yet, so it multiplies lesson count by a measured average. Here they DO exist, and on a
+// half-built track the difference is the whole point — "47 segments" when 40 already have
+// content would be a figure that scares a user out of a no-op.
+//
+// IMAGES STAY AN ESTIMATE, IN TWO PARTS, because image slots are cards and the content stage
+// has not written its cards yet:
+//   image_known      — slots planTrackImages can see today (cards that already exist)
+//   image_projected  — content units x the measured cards-per-segment average, for the
+//                      segments this run will fill
+// Both are reported, `image_units_are_estimated` stays true, and the total is their sum.
+// ---------------------------------------------------------------------------
+router.post("/:id/pipeline", async (req: Request, res: Response): Promise<void> => {
+  const trackId = req.params.id;
+  const body = (req.body ?? {}) as {
+    pipeline?: unknown;
+    tone_id?: unknown;
+    quizzes?: unknown;
+    only_editorially_approved?: unknown;
+    dry_run?: unknown;
+  };
+
+  // 1. The request itself (pure, shared with the import — `pipeline` is REQUIRED here, which is
+  //    the single rule that differs).
+  const problems = pipelineRequestProblems(body, { pipelineRequired: true });
+  if (body.only_editorially_approved !== undefined && typeof body.only_editorially_approved !== "boolean") {
+    problems.push({
+      field: "only_editorially_approved",
+      message: `only_editorially_approved must be a boolean (got ${JSON.stringify(body.only_editorially_approved)})`,
+    });
+  }
+  if (body.dry_run !== undefined && typeof body.dry_run !== "boolean") {
+    problems.push({ field: "dry_run", message: `dry_run must be a boolean (got ${JSON.stringify(body.dry_run)})` });
+  }
+  if (problems.length > 0) {
+    apiError(
+      res,
+      400,
+      "invalid_pipeline_request",
+      `${problems.length} problem(s) with this request: ` +
+        problems.map((p) => `${p.field}: ${p.message}`).join("; ")
+    );
+    return;
+  }
+
+  const pipeline = req.body.pipeline as PipelineName;
+  const stages = stagesFor(pipeline);
+  const quizzes = pipelineQuizzes(pipeline, body.quizzes);
+  const onlyEditorial = body.only_editorially_approved === true;
+  const dryRun = body.dry_run === true;
+  const toneId = typeof body.tone_id === "string" ? body.tone_id.trim() : null;
+
+  // 2-4. The three facts the track-side refusals need, then ONE pure decision over them
+  //       (`pipelineTrackRefusal`, src/lib/pipelineRequest.ts — unit-tested without a database).
+  //       All three reads happen before any refusal: a missing track costs two extra reads that
+  //       answer harmlessly (0 lessons, no pipeline), and in exchange the ORDER of the refusals
+  //       is a pure function rather than control flow spread over three early returns.
+  const { data: track, error: tErr } = await supabase
+    .from("tracks")
+    .select("id, track_name, test_group, archived_at, mode_archived")
+    .eq("id", trackId)
+    .maybeSingle();
+  if (tErr) {
+    apiError(res, 500, "db_error", `Failed to load track ${trackId}: ${tErr.message}`);
+    return;
+  }
+
+  const { count: liveLessons, error: lErr } = await supabase
+    .from("lessons")
+    .select("id", { count: "exact", head: true })
+    .eq("track_id", trackId)
+    .is("archived_at", null);
+  if (lErr) {
+    apiError(res, 500, "db_error", `Failed to count lessons on ${trackId}: ${lErr.message}`);
+    return;
+  }
+
+  const refusal = pipelineTrackRefusal({
+    trackId,
+    track: (track as PipelineTrackRow | null) ?? null,
+    liveLessons: liveLessons ?? 0,
+    active: await findActivePipelineJob(supabase, trackId),
+  });
+  if (refusal) {
+    if (refusal.body) res.status(refusal.status).json(refusal.body);
+    else apiError(res, refusal.status, refusal.code, refusal.message);
+    return;
+  }
+
+  const trackRow = track as PipelineTrackRow;
+
+  // 5. The estimate, from the real planners. Informational: never refuse the run because
+  //    history or a plan could not be read — the same rule the import's estimate follows.
+  let estimate: Record<string, unknown> | null = null;
+  let planError: string | null = null;
+  try {
+    estimate = await pipelineEstimateForExistingTrack(trackId, { stages, quizzes, onlyEditorial, pipeline });
+  } catch (e) {
+    planError = e instanceof Error ? e.message : String(e);
+    console.warn(`[tracks/:id/pipeline] could not build the estimate for ${trackId}: ${planError}`);
+  }
+
+  if (dryRun) {
+    res.json({
+      dry_run: true,
+      track: { id: trackRow.id, track_name: trackRow.track_name, test_group: trackRow.test_group },
+      would_run_pipeline: pipeline,
+      stages,
+      tone_id: toneId,
+      would_generate_quizzes: quizzes,
+      only_editorially_approved: onlyEditorial,
+      live_lessons: liveLessons ?? 0,
+      estimate,
+      ...(planError && { estimate_error: planError }),
+      pipeline_job_id: null,
+    });
+    return;
+  }
+
+  // 6. Enqueue — the same input the import builds, so one handler serves both entry points.
+  let pipelineJobId: string;
+  try {
+    pipelineJobId = await createAndStartJob("track_pipeline", {
+      track_id: trackId,
+      pipeline,
+      ...(toneId && { tone_id: toneId }),
+      quizzes,
+      ...(onlyEditorial && { only_editorially_approved: true }),
+      ...(estimate && { estimate }),
+    });
+  } catch (e) {
+    // THE GENUINE RACE: two requests both passed step 4 and 141's index refused the second.
+    // Same code and body as step 4, so the caller sees one answer either way.
+    const asDbError = e as { message?: string; code?: string; details?: string; hint?: string };
+    if (isActivePipelineViolation(asDbError)) {
+      const raced = await findActivePipelineJob(supabase, trackId);
+      res.status(409).json(pipelineInProgressError(trackId, raced));
+      return;
+    }
+    apiError(res, 500, "enqueue_failed", e instanceof Error ? e.message : String(e));
+    return;
+  }
+
+  res.status(202).json({
+    track: { id: trackRow.id, track_name: trackRow.track_name, test_group: trackRow.test_group },
+    pipeline,
+    stages,
+    tone_id: toneId,
+    quizzes,
+    only_editorially_approved: onlyEditorial,
+    live_lessons: liveLessons ?? 0,
+    pipeline_job_id: pipelineJobId,
+    estimate,
+    ...(planError && { estimate_error: planError }),
   });
 });
 

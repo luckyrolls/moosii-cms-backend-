@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 /** One parsed sheet row, as the CMS sends it. */
-import { isPipelineName, stagesFor, PIPELINES } from "../jobs/pipelineStages";
+import { pipelineRequestProblems } from "./pipelineRequest";
 import { canonicalInternalName, internalNameKey } from "./importNormalise";
 
 export type ImportLesson = {
@@ -167,28 +167,13 @@ export function validateImportPayload(payload: ImportPayload): ImportValidationE
     });
   }
 
-  // The pipeline, when named. Absent is TODAY'S BEHAVIOUR and must stay unvalidated-but-fine.
-  if (payload.pipeline !== undefined && !isPipelineName(payload.pipeline)) {
-    errors.push({
-      row: null,
-      field: "pipeline",
-      message:
-        `pipeline must be one of ${Object.keys(PIPELINES).join(" | ")} (got ${JSON.stringify(payload.pipeline)}); ` +
-        `omit it to run the titles job alone, as before`,
-    });
-  }
-  // The content stage cannot run without a tone, and finding that out three minutes into the
-  // titles stage would waste a stage. Refuse here instead.
-  if (
-    isPipelineName(payload.pipeline) &&
-    stagesFor(payload.pipeline).includes("content") &&
-    (typeof payload.tone_id !== "string" || payload.tone_id.trim() === "")
-  ) {
-    errors.push({
-      row: null,
-      field: "tone_id",
-      message: `pipeline '${payload.pipeline}' includes the content stage, which needs tone_id (prompts.id of the segment tone)`,
-    });
+  // The pipeline, when named. Absent is TODAY'S BEHAVIOUR and must stay unvalidated-but-fine,
+  // which is what `pipelineRequired: false` says. The rules themselves (legal names, the tone
+  // the content stage needs, the boolean `quizzes`) are SHARED with POST /tracks/:id/pipeline
+  // so the two entry points cannot drift — src/lib/pipelineRequest.ts, and the messages there
+  // are these messages verbatim.
+  for (const p of pipelineRequestProblems(payload, { pipelineRequired: false })) {
+    errors.push({ row: null, field: p.field, message: p.message });
   }
 
   if (payload.generate_titles !== undefined && typeof payload.generate_titles !== "boolean") {

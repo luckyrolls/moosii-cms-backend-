@@ -1034,7 +1034,9 @@ until the CMS asks for it in its own slice (Mark, 2026-12-01).
 | `pipeline`, but one is already active | **nothing** — 141's `jobs_one_active_pipeline_per_track_uq` refuses a second queued/running pipeline on the same track | **`pipeline_in_progress`** (+ `blocking_pipeline_job_id`) |
 
 `400 invalid_import` for an unknown `pipeline`, for a `pipeline` that includes content with no
-`tone_id`, and for a non-boolean `quizzes`.
+`tone_id`, and for a non-boolean `quizzes`. (The `quizzes` check was documented here but **not
+implemented** until 2026-12-03 — `quizzes: "no"` fell through to `!== false` and quietly generated
+quizzes. Sharing the rules with `POST /tracks/:id/pipeline` is what made it real.)
 
 **`quizzes` defaults to TRUE when the pipeline includes the content stage** — see the estimate
 section above for why, and for what the content batch's own default still is.
@@ -1052,6 +1054,77 @@ labelled an estimate.
 
 The titles stage is **one call for the whole track**, so it is added on top of the per-unit
 estimate rather than being a unit kind of its own.
+
+---
+
+### 2a-pipe2. Start a pipeline on an EXISTING track — DELIVERED (2026-12-03)
+
+```
+POST /tracks/:id/pipeline
+  { pipeline: "titles" | "titles_content" | "full",
+    tone_id?,                        // REQUIRED when the pipeline includes content
+    quizzes?,                        // defaults TRUE when content runs
+    only_editorially_approved?,      // passed through to the images stage
+    dry_run? }
+→ 202 { track, pipeline, stages, tone_id, quizzes, only_editorially_approved,
+         live_lessons, pipeline_job_id, estimate }
+→ 200 { dry_run: true, …, would_run_pipeline, would_generate_quizzes, estimate,
+         pipeline_job_id: null }
+```
+
+**WHY, given `POST /tracks/import` already starts one.** Import's pipeline only ever runs on
+lessons the import just created — a re-import that matched everything returns
+`titles_job_skipped: "nothing_created"` and starts nothing. So a track whose lessons were already
+in place (imported last week, or half-built and abandoned) had no way to be built out except three
+separate job enqueues in the right order.
+
+**It is the SAME job, handler and rules.** The route composes nothing of its own: the request is
+validated by `pipelineRequestProblems` (`src/lib/pipelineRequest.ts`) — the import's own rules,
+shared so the two entry points cannot drift — and then ONE `track_pipeline` is enqueued with the
+same input shape import builds. `pipeline` is **required** here (absent means nothing on this
+route, whereas on import it means "today's standalone titles job"); that is the single rule that
+differs between them.
+
+**SAFE TO RE-RUN, by construction.** Every stage is already scope-limited to work that is not
+done — titles takes only lessons still `description IS NULL` with `lesson_name = internal_name`,
+content runs `fill_missing`, images skip approved slots. So `full` on a finished track is a no-op
+costing three cheap reads, not a regeneration.
+
+| refusal | when |
+|---|---|
+| `400 invalid_pipeline_request` | missing or unknown `pipeline`; a content pipeline with no `tone_id`; a non-boolean `quizzes` / `dry_run` / `only_editorially_approved`. **Every problem at once**, with a count |
+| `404 track_not_found` | no such track |
+| `409 track_excluded` | the track is **manually** archived, or in the `legacy` group — every lesson under it is excluded from both batches (invariant 6), so the pipeline would plan nothing and *succeed*. A **mode-hidden** track (`mode_archived`) is NOT refused: it is another catalog's and stays buildable |
+| `409 track_has_no_lessons` | no live lessons — the pipeline builds a track OUT, it does not populate an empty one. Import the sheet first |
+| `409 pipeline_in_progress` | one is already queued or running (migration 141). Body carries `track_id`, `pipeline_job_id`, **`blocking_pipeline_job_id`** (same value, the name import's 200 uses) and `pipeline_job_status`. Checked before the insert AND mapped from 141's index for the genuine race, so the caller sees one answer |
+| `500 enqueue_failed` | the job row could not be written for any other reason |
+
+**⚠ THE DRY RUN USES THE REAL PLANNERS, not lessons × an average.** `planTrackContent`
+(`fill_missing`) and `planTrackImages` — the same functions the jobs and
+`GET /tracks/:id/plan-preview` call — plus `untitledLessonCount` for the titles scope. Import
+*cannot* do this (its lessons do not exist yet), and on a half-built track the difference is the
+whole point: a `full` run over 47 lessons where 40 already have content is **7** content units,
+not 47. A figure of 47 would scare a user out of what is nearly a no-op.
+
+`estimate.units` therefore reports:
+
+| field | meaning |
+|---|---|
+| `titles_calls` | **1 or 0** — one call for the whole track, and **0** when nothing is in the titles scope (the stage then reports "No untitled lessons on this track" and makes no AI call) |
+| `content`, `quiz` | exact planner counts. `quiz` is the planner's answer to `quizzes`, not a second application of the flag |
+| `image_known` | image slots the image planner can see **today** (their cards exist) |
+| `image_projected` | content units × the measured cards-per-segment average — cards THIS run will write, which cannot be counted yet. `0` when there is no measured average, rather than a figure that reads as free |
+| `image` | `image_known + image_projected`; `image_units_are_estimated` stays **true** because half of it is |
+
+`estimate.skipped` carries each planner's `skipped_by_reason`, which on an existing track is most
+of the answer — "0 content units, 40 skipped because they already have content" is the sentence
+that stops a user worrying they are about to regenerate a finished track.
+
+The estimate is **informational and never blocks**: if the basis or a plan cannot be read, the
+pipeline still starts and the response carries `estimate: null` + `estimate_error`.
+
+**Stop and Resume are unchanged** — `POST /jobs/:id/stop` and `POST /jobs/:id/resume` work on the
+job this route creates exactly as on import's (§ 2a-pipe).
 
 ---
 

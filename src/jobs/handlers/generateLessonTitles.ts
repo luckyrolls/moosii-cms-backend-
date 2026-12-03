@@ -112,6 +112,19 @@ async function loadScope(track_id: string, only?: string[]): Promise<ScopedLesso
   );
 }
 
+/**
+ * How many lessons the titles stage would actually title on this track, right now.
+ *
+ * EXPORTED SO THE PIPELINE'S DRY RUN CANNOT DISAGREE WITH THE RUN. It calls `loadScope`, the
+ * one definition of that scope (not archived, not published, `description IS NULL`, and
+ * `lesson_name` still equal to `internal_name`) — a second query shaped like it by hand is
+ * exactly the drift this avoids. 0 means the stage reports "No untitled lessons on this track"
+ * and makes no AI call at all, which is what the estimate must show.
+ */
+export async function untitledLessonCount(track_id: string): Promise<number> {
+  return (await loadScope(track_id)).length;
+}
+
 async function loadTitlesPromptRow(): Promise<TitlesPromptRow> {
   const { data, error } = await db
     .from("prompts")

@@ -154,18 +154,11 @@ export async function checkJobPrecondition(
     if (trackId) {
       const active = await deps.activePipelineJob(trackId);
       if (active) {
-        const body = pipelineInProgressError(trackId, active);
-        return {
-          ok: false,
-          status: 409,
-          code: body.error.code,
-          message: body.error.message,
-          details: {
-            track_id: trackId,
-            pipeline_job_id: active.id,
-            pipeline_job_status: active.status,
-          },
-        };
+        // DESTRUCTURED from the shared body rather than rebuilt, so the precondition's 409 and
+        // the index-race 409 can never carry different fields. `code` and `message` are named
+        // separately by the Precondition type; everything else in `error` IS the detail set.
+        const { code, message, ...details } = pipelineInProgressError(trackId, active).error;
+        return { ok: false, status: 409, code, message, details };
       }
     }
   }
