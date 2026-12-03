@@ -22,14 +22,13 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 141 · Moosii 140** (main);
+(Current APPLIED high-water, per project from 069: **financial 141 · Moosii 141** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
 did not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward,
-which is why financial goes 137 → 141 with nothing missing. **141 is SHARED and is APPLIED on
-financial only so far — Moosii waits for its own go** (Mark's rule: financial first, then stop and
-report), so Moosii's main high-water stays 140 until then;
+which is why financial goes 137 → 141 with nothing missing. **141 is SHARED and is now APPLIED on
+BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again;
 prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -1739,8 +1738,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   sequences, 60 functions, 356 policies, 96 triggers; function-body and policy fingerprints equal;
   137's guard `b5e30823…`; zero rows). **Privileges did NOT match** — see 000a.
 - **141 — three unique indexes that make the import's duplicates impossible** —
-  **APPLIED financial (2026-12-02) · DRAFT on Moosii (pending its own go) · onward inherits it
-  through the dump.** SHARED (financial · onward · Moosii). ADDITIVE: three
+  **APPLIED financial (2026-12-02) · APPLIED Moosii (2026-12-03) · onward inherits it through the
+  dump.** SHARED (financial · onward · Moosii). ADDITIVE: three
   `CREATE INDEX` + three `COMMENT`, no rows read or written. The PRE-CHECK refuses if any of the
   three indexes already exists OR if any existing row would conflict, so the file either installs
   all three or changes nothing.
@@ -1795,6 +1794,22 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `tracks` and `jobs`; the lessons index's definition still carries the `chr(8217)` fold (so no
   encoding damage); **134's `lessons_track_internal_name_active_uq` intact alongside it**; 13 live
   lessons, 7 tracks, domain still `financial` — nothing written.
+  **Moosii 2026-12-03** (second go from Mark; identity confirmed: `system_identifier`
+  7481590244898220655, domain `moosii`, PG 15.8; file = HEAD, unchanged since the financial
+  apply). Whole-file rehearsal first (`COMMIT` → `ROLLBACK`, `-v ON_ERROR_STOP=1`) — identical
+  output to the apply below, so the PL/pgSQL in BOTH `DO` blocks compiled before anything was
+  committed. Apply OK — `141 PRE-CHECK ok on domain moosii: none of the three indexes exist, and
+  0 conflicts in all three (lessons normalised handle / track name+group / active pipelines) — so
+  this apply is ADDITIVE` → `CREATE INDEX` + `COMMENT` ×3 → `141 VERIFY ok: 3 valid unique indexes
+  created; normalisation folds case, NBSP, spacing and curly quotes (verified against the index's
+  own expression); 249 live lessons, 0 rows written` → `COMMIT`.
+  Post-apply read-only: all three indexes present, `indisunique` and `indisvalid`, on `lessons`,
+  `tracks` and `jobs`; the lessons index's definition still carries the `chr(8217)` fold (no
+  encoding damage on PG 15 either); **134's `lessons_track_internal_name_active_uq` intact
+  alongside it**; 249 live lessons, 76 tracks, domain still `moosii` — nothing written.
+  **PG 15 vs PG 17 made no difference**: every function in the index expressions (`chr`,
+  `translate`, `btrim`, `regexp_replace`, `lower`, `jsonb ->>`) is IMMUTABLE in both, and the
+  VERIFY block proved the fold by evaluating the index's own expression on this server.
   **CODE DEPENDENCY — one-way only.** The backend tolerates this file not being applied: the
   normalised existence check and the response counts work without it and the 409 mappings simply
   never fire. What must NOT happen is the reverse — code WITHOUT the normalised existence check
