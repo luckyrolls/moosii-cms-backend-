@@ -1885,10 +1885,13 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   triggers present; the sync function targets `https://kgidcpuvsktqwwrzyvne.supabase.co` and names
   neither other project; `prompts`/`prompt_blocks` 0/0 (D4); 000a's 896 anon table grants intact;
   0 tracks, 0 lessons, 0 auth users.
-  ⚠ **The file's own rolled-back trigger check (foot of the file) has NOT been run** — the local
-  sandbox refused the `INSERT INTO auth.users`, rollback or not. It writes nothing; run it by hand
-  to prove `create_new_user` and the storage sync fire at runtime, or let step 17's smoke test
-  cover it.
+  ⚠ **The file's own rolled-back trigger check (foot of the file) was never run** — the local
+  sandbox refused the `INSERT INTO auth.users`, rollback or not. **Both halves are nonetheless
+  proven at runtime (2026-12-04), so the check is moot:** Mark's dashboard sign-up fired
+  `create_new_user` (see 001 below), and step 17's smoke test uploaded an image, after which a
+  read-only check found 1 `storage.objects` row and 1 `image_assets` row whose `url` carries
+  onward's own project ref — `sync_image_assets_from_storage` fires and points at the right
+  project. Smoke test record: `docs/onward-standup.md` step 17.
 - **onward/001 — Mark's CMS profile** — **APPLIED onward (2026-12-04).** After Mark's onward auth
   account exists (`mark_uid` parameter, supplied at apply time — the repo does not commit account
   uids or emails): `super_admin`, `can_review_editorial = true`, `can_approve_clinical = false`,
