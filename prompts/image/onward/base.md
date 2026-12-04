@@ -1,5 +1,5 @@
 ---
-version: 1
+version: 2
 ---
 
 # Onward — Base Image-Prompt Instructions
@@ -41,8 +41,8 @@ in the prompt.
 Every image shows one adult doing something, in a real, ordinary place — a corner of a home
 or a moment in a day — not a product shot and not a symbol.
 
-- **Vary the person across a lesson**, skewing OLDER: many readers are over 60. Vary body,
-  skin tone and gender too. Ordinary clothes.
+- **Across a lesson, vary the person: include at least one man, a range of ages from 40s to
+  80s, and a range of skin tones and body types.** Ordinary clothes.
 - Show them from the side, over the shoulder or three-quarter, face calm and not the focus,
   hands clearly doing the thing. Never a posed stock-photo smile. Never despair.
 - **Show recovery quietly.** Short regrowing hair or a scarf is fine sometimes, but NEVER as
