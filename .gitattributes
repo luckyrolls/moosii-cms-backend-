@@ -12,3 +12,13 @@ migrations/0007_coverage_audit_empty_band_delta.sql -text
 # Same for the local test harnesses' runners: core.autocrlf=true would hand a fresh checkout a
 # CRLF copy, and bash then fails on the shebang and `set -euo pipefail`.
 docs/drafts/**/*.sh text eol=lf
+
+# The onward generation seed carries text that must stay byte-identical to live Moosii
+# (grounding_v1, the segment and quiz scope). core.autocrlf is true, so without this a
+# checkout would hand psql CRLF and seed CR into every text column. Its VERIFY refuses a
+# CRLF copy outright (proven on a local PG 17 harness, 2026-12-04) — this keeps it from
+# arising. LF, not -text, because the file is authored LF and should stay LF everywhere.
+migrations/onward/002_generation_seed.sql text eol=lf
+# Same for onward's image prompt files: the frontmatter parser and the prompt bodies are
+# compared byte-for-byte against captures when these are tuned.
+prompts/image/onward/** text eol=lf

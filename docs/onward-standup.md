@@ -30,6 +30,40 @@ file as-is (CLAUDE.md "Migrations").
 | 16 | Mark | **DONE 2026-12-04** — live at **`cms-onward.onrender.com`**. **Render static site** for the onward CMS with `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` = onward's (the **anon** key, never service-role) and the backend URL = the onward service. Put its origin into the backend's `ALLOWED_ORIGINS` (step 13) and Supabase's Site/Redirect URLs (step 5). |
 | 17 | Mark + Seat | **PASSED 2026-12-04** (Mark, in the live CMS). Sign-in worked **only after custom SMTP** — see step 5: the default Magic Link template could not be edited to show `{{ .Token }}`, so Resend SMTP was set up and the template now carries the code. Then: track created, lesson created, image uploaded, **editorial approve works**; **clinical approve is not available and publish is refused** — D1 holds in the live stack, not just in 001's VERIFY.<br>Seat, read-only on onward after the test (`BEGIN TRANSACTION READ ONLY`): 1 track, 1 lesson, 1 segment, 1 sub_segment; **1 `image_assets` row, bucket `lessons`, `url` carrying onward's own project ref** and 1 `storage.objects` row — so **000's storage→`image_assets` sync trigger fires at runtime**, which closes step 10's ⚠; 1 `content_images` row; `sub_segments.review_state` = `editorial_reviewed` and 1 `content_approvals` row (the approve is audited); `segments.seg_status` still `pending`, and lessons `is_published` 0 / `published_by` 0 / `with_quiz` 0. **Smoke test:** sign in **via the emailed link** (step 5; if it does not sign you in, take step 5's SMTP + code fallback); open each admin screen; create a track and a lesson by hand; upload an image (an `image_assets` row with onward's URL appears); editorial-approve works; **publish is refused** (403 `publish_not_permitted`); editing a published lesson would be blocked (137, D2). |
 
+## Slice 2 — content generation (DRAFTED 2026-12-04, nothing applied)
+
+Slice 1 left generation off on purpose (D4): no provider keys on Render, and no prompt rows in
+the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onward-prompts-draft.md`
+(Mark's approved **v1**, 2026-12-04); tones are CMS-editable, so v1 locks nothing in.
+
+**What was drafted (committed, NOT applied):**
+
+| Artefact | What it is |
+|---|---|
+| `migrations/onward/002_generation_seed.sql` | The whole seed: 7 `prompts` rows, 5 `prompt_blocks`, 1 size profile, 26 `voice_lint_rules`, 8 topics. Provenance is marked per value — (a) verbatim from Moosii, (a') verbatim from financial, (b) rewritten for onward. Full detail in `migrations/README.md`. |
+| `prompts/image/onward/base.md` + `topics/` | The image-prompt layer. onward now has its OWN folder, so it resolves base + overlays entirely from it and never falls back to Moosii's (`imagePromptRoot`). 10 new files: the base, `_generic.md`, and one overlay per starter topic. |
+
+**Steps left, in order:**
+
+| # | Who | Step |
+|---|---|---|
+| 18 | Mark | **Review 002** — in particular the (b) rewrites and the three ⚠ decisions in `migrations/README.md`'s 002 entry (the `card_positions` row is NOT a byte-verbatim copy, the banned-word check is word-boundary based, and three of the draft's lint rules cannot be expressed by the engine). Then give the go. |
+| 19 | Seat | **Apply 002 to onward** — COMMIT→ROLLBACK rehearsal first (000 proved why), then the apply, then the reconciliation entry. ONWARD ONLY: the PRE-CHECK refuses any other project and any non-empty table. |
+| 20 | Mark | **Set the two API keys** on the onward Render service: `OPENAI_API_KEY` and `GEMINI_API_KEY`. That is the other half of the D4 fence — until both exist, every generation job fails cleanly with "… is not set". Nothing else is needed; `PROMPT_WRITER`, `IMAGE_GENERATOR`, `REVIEW_WRITER`, `QUESTIONNAIRE_WRITER`, `CLASSIFY_WRITER` and `BATCH_CONCURRENCY` all have working defaults. |
+| 21 | Mark + Seat | **Generation smoke test:** generate a lesson set on a track (needs topics — 002 seeds them, and `generate_lessons` throws on an empty `topics` table); generate segment content with the Steady Companion tone; run the three reviewers; generate one image and check it came from `prompts/image/onward/`. Confirm the lint hits land in `jobs.result.lint` and that nothing generated names a baby, child or parent. |
+
+**Still OFF after slice 2, on purpose:**
+- `classify_update`, distress and child-health prompts — invariant 11, and the onward CMS turns
+  the classifier and distress off (`moosii-cms src/domains/onward.ts`). Mood content stays gated
+  until a clinician signs off.
+- `questionnaire` / `questionnaire_checkin` — out of scope for this slice; the CMS surfaces
+  questionnaires, so this is the obvious next gap.
+- `lesson_titles` — the titles stage belongs to the spreadsheet import, which onward turns off
+  (`trackImport: false`); financial has no row either. The job throws a clear "No active
+  lesson_titles prompt row found" if it is ever called.
+- Publishing — D1 is unchanged. Generation produces *candidate* content; nothing on onward is
+  publishable through the backend and nobody holds `can_publish` or `can_approve_clinical`.
+
 ## Free-tier project (decided 2026-12-02)
 
 `moosii-onward` lives in its own **free** Supabase org, not the paid Moosii org. That's acceptable

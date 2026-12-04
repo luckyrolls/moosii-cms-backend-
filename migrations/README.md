@@ -43,13 +43,13 @@ dump of Moosii (confirmed 2026-09-12), so it carries the same schema through 068
 **THIRD PROJECT — onward (life after cancer), from 2026-12-02:** CREATED. Project ref
 `kgidcpuvsktqwwrzyvne`, system_identifier **7709921036448056681**, PG 17.12, us-east-1, free org.
 Built from a schema-only dump of Moosii taken AFTER **137** was applied there (restore DONE
-2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001 —
+2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001, 002 —
 their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
-onward track: **000a + 000 + 001 ALL APPLIED (2026-12-04)** — the onward track is complete; the
-project is bootstrapped and Mark has his CMS profile. Slice 1's remaining steps are Render and the
-smoke test (`docs/onward-standup.md`).)
+onward track: **000a + 000 + 001 APPLIED (2026-12-04)**, **002 DRAFT (pending apply)** — the
+project is bootstrapped, Mark has his CMS profile, and slice 1 is DONE including the smoke test
+(`docs/onward-standup.md` step 17). 002 is slice 2: the generation seed.)
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1907,6 +1907,51 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   Post-apply read-only: 1 user on onward, role `super_admin`, `can_review_editorial = t`,
   `can_approve_clinical = f`, `can_publish = f`; project-wide **0 clinical approvers, 0
   publishers** (D1 holds as a property of the project, not just of Mark's row).
+- **onward/002 — the generation seed (slice 2)** — **DRAFT (pending apply).** onward was restored
+  from a schema-only dump, so `prompts`, `prompt_blocks` (the `card_positions` singleton
+  included), `content_size_profiles`, `voice_lint_rules` and `topics` are all EMPTY and nothing
+  can be generated. 002 seeds the v1 set from `docs/cancer/onward-prompts-draft.md` (Mark's
+  approved v1 voice, 2026-12-04): 7 `prompts` rows (segment — the DEFAULT tone "Steady
+  Companion" — quiz, the three reviewers, lesson, coverage_audit), 5 `prompt_blocks`
+  (tone/steady_companion, structure/onward_arc, structure/activity_v1,
+  card_positions/card_positions_v1, grounding/grounding_v1), 1 size profile, 26
+  `voice_lint_rules` and 8 topics.
+  **Provenance is marked per value in the file.** (a) VERBATIM from live Moosii, md5-asserted at
+  generation time: `grounding_v1`, the segment and quiz `scope`, the `output_schema` for segment,
+  quiz and all three reviewers (identical on Moosii and financial — checked), and the four
+  internal-term lint rules. (a') VERBATIM from live FINANCIAL: the `lesson` and `coverage_audit`
+  `output_schema`, which differ from Moosii's in exactly one way — `min_child_age` /
+  `max_child_age` are typed `["integer","null"]`. **onward has no age axis (D5), so Moosii's
+  integer-only schema would force the model to invent month numbers.** (b) everything else is
+  rewritten for onward, following financial's rows (themselves the de-parented Moosii text).
+  PRE-CHECK refuses unless `app_settings.domain = 'onward'` AND all five tables are empty.
+  VERIFY checks the counts, that the active prompt types are exactly the expected seven, that the
+  (c) list (`classify_update`, `questionnaire`, `questionnaire_checkin`, `lesson_titles`) is
+  absent, that the default segment tone has all four layers wired with a NULL `length_block_id`
+  and a `gpt-*` model, that the quiz is `gpt-*` too (segment content and quiz hardcode
+  `getLLMClient("openai")`), that `review_best_practices` carries BOTH the `{{card_positions}}`
+  token and a `card_positions_block_id`, that the three name-resolved blocks exist, that every
+  copied `output_schema` still matches its recorded md5, that both curriculum schemas accept a
+  null age, and that **no seeded text names a baby, child or parent**.
+  ⚠ That last check is WORD-BOUNDARY based (`~* '\y<word>\y'`), with the plural and derived
+  forms spelled out, NOT the naive substring check the brief asked for — which is unsatisfiable
+  and wrong: `min_child_age` is the schema's own field name and MUST appear in two prompts
+  (underscore is a word character, so a boundary check does not see "child" there), while
+  "moment" contains "mom" and "transparency" contains "parent".
+  ⚠ `card_positions_v1` is NOT the byte-verbatim copy Mark asked for. It cannot be: Moosii's row
+  says "Parents read cards", "a tired parent" and "the infant will exhibit", and its takeaway rule
+  ("Memorable beats warm") contradicts onward's own structure block, which ends on an invitation
+  at the reader's own pace — the two layers are concatenated into one prompt. It is Moosii's row
+  with the wording swapped and that one rule aligned; financial's row is the same kind of swap.
+  ⚠ `voice_lint_rules` patterns are LITERAL phrases, not regex (`src/lib/voiceLint.ts` escapes
+  them), so the draft's eight regex rules became 22 rows and three could not be expressed at all:
+  the percentage rule (no character classes, and `%` can never match), the emoji range, and
+  bare "won"/"lost" — dropped deliberately, because `won` matches "won't".
+  NOT run anywhere: per the brief, nothing was applied. It WAS dry-run end to end on a throwaway
+  local PG 17.11 cluster against stub tables (PRE-CHECK ok → 16 inserts → VERIFY ok → COMMIT,
+  psql exit 0), and all three PRE-CHECK refusals were exercised (already-seeded, wrong domain,
+  absent domain row). That dry run caught a real defect — a trailing `--` comment had swallowed
+  an INSERT. **A COMMIT→ROLLBACK rehearsal on onward itself is still the first step of the apply.**
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
