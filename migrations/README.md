@@ -47,7 +47,9 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
-onward track: **000a + 000 APPLIED (2026-12-04) · 001 DRAFT** (001 waits for Mark's sign-up).)
+onward track: **000a + 000 + 001 ALL APPLIED (2026-12-04)** — the onward track is complete; the
+project is bootstrapped and Mark has his CMS profile. Slice 1's remaining steps are Render and the
+smoke test (`docs/onward-standup.md`).)
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1887,10 +1889,21 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   sandbox refused the `INSERT INTO auth.users`, rollback or not. It writes nothing; run it by hand
   to prove `create_new_user` and the storage sync fire at runtime, or let step 17's smoke test
   cover it.
-- **onward/001 — Mark's CMS profile** — **DRAFT (pending apply).** After Mark's onward auth
-  account exists (`mark_uid` parameter): `super_admin`, `can_review_editorial = true`,
-  `can_approve_clinical = false`, `can_publish = false` (D1). VERIFY asserts zero clinical
-  approvers and zero publishers on the whole project.
+- **onward/001 — Mark's CMS profile** — **APPLIED onward (2026-12-04).** After Mark's onward auth
+  account exists (`mark_uid` parameter, supplied at apply time — the repo does not commit account
+  uids or emails): `super_admin`, `can_review_editorial = true`, `can_approve_clinical = false`,
+  `can_publish = false` (D1). VERIFY asserts zero clinical approvers and zero publishers on the
+  whole project.
+  Onward 2026-12-04: before applying, a read-only check confirmed 000's `new_user_trigger` had
+  fired for the dashboard-created account — `public."user"` row present, role `user`, all three
+  capabilities false, and one `user_configurations` row (which only exists because 000 seeded
+  `consts`). **That is the runtime proof of the sign-up trigger that 000's own rolled-back check
+  could not supply.** COMMIT→ROLLBACK rehearsal clean, then applied: PRE-CHECK ok → `INSERT 0 1`
+  (the ON CONFLICT DO UPDATE branch, raising the existing row) → `onward 001 VERIFY ok:
+  super_admin, editorial only; 0 clinical approvers, 0 publishers` → COMMIT, psql exit 0.
+  Post-apply read-only: 1 user on onward, role `super_admin`, `can_review_editorial = t`,
+  `can_approve_clinical = f`, `can_publish = f`; project-wide **0 clinical approvers, 0
+  publishers** (D1 holds as a property of the project, not just of Mark's row).
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
