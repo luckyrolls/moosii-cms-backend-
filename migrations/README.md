@@ -47,9 +47,10 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
-onward track: **000a + 000 + 001 APPLIED (2026-12-04)**, **002 DRAFT (pending apply)** — the
-project is bootstrapped, Mark has his CMS profile, and slice 1 is DONE including the smoke test
-(`docs/onward-standup.md` step 17). 002 is slice 2: the generation seed.)
+onward track: **000a + 000 + 001 + 002 ALL APPLIED (2026-12-04)** — the project is
+bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
+(`docs/onward-standup.md` step 17), and 002 has seeded the generation catalogue. Generation
+itself still waits on the two API keys on Render (stand-up step 20).)
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1907,7 +1908,7 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   Post-apply read-only: 1 user on onward, role `super_admin`, `can_review_editorial = t`,
   `can_approve_clinical = f`, `can_publish = f`; project-wide **0 clinical approvers, 0
   publishers** (D1 holds as a property of the project, not just of Mark's row).
-- **onward/002 — the generation seed (slice 2)** — **DRAFT (pending apply).** onward was restored
+- **onward/002 — the generation seed (slice 2)** — **APPLIED onward (2026-12-04).** onward was restored
   from a schema-only dump, so `prompts`, `prompt_blocks` (the `card_positions` singleton
   included), `content_size_profiles`, `voice_lint_rules` and `topics` are all EMPTY and nothing
   can be generated. 002 seeds the v1 set from `docs/cancer/onward-prompts-draft.md` (Mark's
@@ -1947,11 +1948,34 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   them), so the draft's eight regex rules became 22 rows and three could not be expressed at all:
   the percentage rule (no character classes, and `%` can never match), the emoji range, and
   bare "won"/"lost" — dropped deliberately, because `won` matches "won't".
-  NOT run anywhere: per the brief, nothing was applied. It WAS dry-run end to end on a throwaway
-  local PG 17.11 cluster against stub tables (PRE-CHECK ok → 16 inserts → VERIFY ok → COMMIT,
-  psql exit 0), and all three PRE-CHECK refusals were exercised (already-seeded, wrong domain,
-  absent domain row). That dry run caught a real defect — a trailing `--` comment had swallowed
-  an INSERT. **A COMMIT→ROLLBACK rehearsal on onward itself is still the first step of the apply.**
+  Drafted 2026-12-04 and dry-run end to end first on a throwaway local PG 17.11 cluster against
+  stub tables (PRE-CHECK ok → 16 inserts → VERIFY ok → COMMIT, psql exit 0), with all three
+  PRE-CHECK refusals exercised (already-seeded, wrong domain, absent domain row). That dry run
+  caught two real defects: a trailing `--` comment had swallowed an INSERT, and — with
+  `core.autocrlf=true` — a CRLF checkout would have silently seeded carriage returns into all 11
+  text columns, which is why VERIFY now refuses a CRLF copy and `.gitattributes` pins the file to
+  LF.
+  Onward 2026-12-04 (Mark's go; ⚠1–⚠3 above accepted as drafted): identity confirmed read-only
+  first — `postgres.kgidcpuvsktqwwrzyvne`, system_identifier **7709921036448056681**, PG 17.12,
+  `app_settings.domain` = `onward`, all five tables 0 rows. COMMIT→ROLLBACK rehearsal on onward
+  itself clean (same notices, `ROLLBACK`, psql exit 0; re-checked after — still 0 rows
+  everywhere). Then applied, the file exactly as committed:
+  `onward 002 PRE-CHECK ok: domain=onward; prompts, prompt_blocks, size profiles, lint rules and
+  topics all empty` → `INSERT 0 1` ×6 → `INSERT 0 8` → `INSERT 0 26` → `INSERT 0 1` ×7 →
+  `onward 002 VERIFY ok: 7 prompts (segment default tone wired, 3 reviewers, lesson +
+  coverage_audit on the null-age schema), 5 blocks, 1 size profile, 26 lint rules, 8 topics;
+  schema hashes match; no banned word in any seeded text` → COMMIT, psql exit 0.
+  Post-apply read-only: 7 / 5 / 1 / 26 / 8 rows. The verbatim claims hold against live —
+  `grounding_v1` md5 `17d937caf1097e817e047e9980d12b8b` (541 chars, = Moosii); segment schema
+  `d8d80213…`, quiz `a7a28a4b…`, best-practices `cf4463f4…`, doc-grounded `a03d7fb1…`,
+  factual-smell `bb77e645…` (all = Moosii); lesson `59a008ae…` and coverage_audit `f642eb19…`
+  (both = FINANCIAL, and both differ from Moosii's `9622db83…` / `f4f8ae64…` — the null-age
+  schemas, as intended). Wiring by name: segment → `steady_companion` + `onward_arc` +
+  `onward_standard` + `card_positions_v1`, `length_block_id` NULL; `review_best_practices` →
+  `card_positions_v1`; quiz → nothing (voice is in its system_message). **0 text columns contain a
+  carriage return**, and none of `classify_update` / `questionnaire` / `questionnaire_checkin` /
+  `lesson_titles` exists. All 26 lint rules are severity `error`, so all 26 also feed the "## Avoid"
+  prevention block in the generation prompt.
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`

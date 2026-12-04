@@ -36,7 +36,7 @@ Slice 1 left generation off on purpose (D4): no provider keys on Render, and no 
 the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onward-prompts-draft.md`
 (Mark's approved **v1**, 2026-12-04); tones are CMS-editable, so v1 locks nothing in.
 
-**What was drafted (committed, NOT applied):**
+**What was drafted and APPLIED (2026-12-04):**
 
 | Artefact | What it is |
 |---|---|
@@ -47,9 +47,9 @@ the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onwa
 
 | # | Who | Step |
 |---|---|---|
-| 18 | Mark | **Review 002** — in particular the (b) rewrites and the three ⚠ decisions in `migrations/README.md`'s 002 entry (the `card_positions` row is NOT a byte-verbatim copy, the banned-word check is word-boundary based, and three of the draft's lint rules cannot be expressed by the engine). Then give the go. |
-| 19 | Seat | **Apply 002 to onward** — COMMIT→ROLLBACK rehearsal first (000 proved why), then the apply, then the reconciliation entry. ONWARD ONLY: the PRE-CHECK refuses any other project and any non-empty table. |
-| 20 | Mark | **Set the two API keys** on the onward Render service: `OPENAI_API_KEY` and `GEMINI_API_KEY`. That is the other half of the D4 fence — until both exist, every generation job fails cleanly with "… is not set". Nothing else is needed; `PROMPT_WRITER`, `IMAGE_GENERATOR`, `REVIEW_WRITER`, `QUESTIONNAIRE_WRITER`, `CLASSIFY_WRITER` and `BATCH_CONCURRENCY` all have working defaults. |
+| 18 | Mark | **DONE 2026-12-04** — ⚠1–⚠3 accepted as drafted (the adapted `card_positions` row, the word-boundary banned-word check, the literal lint phrases). **Review 002** — in particular the (b) rewrites and the three ⚠ decisions in `migrations/README.md`'s 002 entry (the `card_positions` row is NOT a byte-verbatim copy, the banned-word check is word-boundary based, and three of the draft's lint rules cannot be expressed by the engine). Then give the go. |
+| 19 | Seat | **APPLIED 2026-12-04** (Mark's go). Identity confirmed read-only first (ref `kgidcpuvsktqwwrzyvne`, system_identifier 7709921036448056681, PG 17.12, `domain = onward`, all five tables empty); COMMIT→ROLLBACK rehearsal on onward clean and provably wrote nothing; then `onward 002 VERIFY ok: 7 prompts …, 5 blocks, 1 size profile, 26 lint rules, 8 topics; schema hashes match; no banned word in any seeded text` → COMMIT, psql exit 0. Post-apply: 7 / 5 / 1 / 26 / 8 rows, 0 carriage returns, the (c) list absent, and every verbatim md5 matching live Moosii (or financial, for the two null-age schemas). Full record in `migrations/README.md`. **Apply 002 to onward** — COMMIT→ROLLBACK rehearsal first (000 proved why), then the apply, then the reconciliation entry. ONWARD ONLY: the PRE-CHECK refuses any other project and any non-empty table. |
+| 20 | Mark | **NEXT.** **Set the two API keys** on the onward Render service: `OPENAI_API_KEY` and `GEMINI_API_KEY`. That is the other half of the D4 fence — until both exist, every generation job fails cleanly with "… is not set". Nothing else is needed; `PROMPT_WRITER`, `IMAGE_GENERATOR`, `REVIEW_WRITER`, `QUESTIONNAIRE_WRITER`, `CLASSIFY_WRITER` and `BATCH_CONCURRENCY` all have working defaults. |
 | 21 | Mark + Seat | **Generation smoke test:** generate a lesson set on a track (needs topics — 002 seeds them, and `generate_lessons` throws on an empty `topics` table); generate segment content with the Steady Companion tone; run the three reviewers; generate one image and check it came from `prompts/image/onward/`. Confirm the lint hits land in `jobs.result.lint` and that nothing generated names a baby, child or parent. |
 
 **Still OFF after slice 2, on purpose:**
