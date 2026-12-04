@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { supabase } from "../../supabase";
 import { assembleImagePrompt } from "../../prompts/assemble";
 import { getLLMClient } from "../../llm";
-import { getImageGenerator } from "../../imagegen";
+import { getImageGenerator, type ImageGeneratorName } from "../../imagegen";
 import { uploadImage } from "../../storage/upload";
 import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import { applyCandidateArrival } from "../../lib/cardReview";
@@ -22,6 +22,35 @@ type Input = {
 };
 
 type LLMProvider = "gemini" | "openai" | "anthropic";
+
+// The image prompt WRITER and the image GENERATOR are the only two generation providers with no
+// `prompts` row behind them (the image instructions are files, not DB rows), so these env vars are
+// the whole selection — there is no model column to override them. Both defaults therefore have to
+// be what the live deployments actually run, and both values are validated with a named error the
+// way REVIEW_WRITER / QUESTIONNAIRE_WRITER / CLASSIFY_WRITER are. Before 2026-12-04 neither was:
+// IMAGE_GENERATOR defaulted to "imagen", whose model Google had withdrawn (every job 404d on a new
+// deployment), and a typo in PROMPT_WRITER fell through getLLMClient's exhaustive switch to
+// `undefined` and died on `.generate` with a TypeError instead of a message.
+
+// Writer for the image PROMPT. Default "openai": Moosii and financial both run openai (gpt-4o),
+// which wrote 1006 of the 1027 images across the two projects.
+function resolvePromptWriter(): LLMProvider {
+  const p = (process.env.PROMPT_WRITER || "openai").toLowerCase();
+  if (p !== "openai" && p !== "gemini") {
+    throw new Error(`Invalid PROMPT_WRITER="${p}" (expected "openai" or "gemini")`);
+  }
+  return p;
+}
+
+// Generator for the image BYTES. Default "gemini": gemini-3.1-flash-image produced every image on
+// Moosii (929) and financial (98), and is the only implemented provider.
+function resolveImageGenerator(): ImageGeneratorName {
+  const p = (process.env.IMAGE_GENERATOR || "gemini").toLowerCase();
+  if (p !== "gemini") {
+    throw new Error(`Invalid IMAGE_GENERATOR="${p}" (expected "gemini" — the imagen provider was removed on 2026-12-04; Google no longer serves any imagen-* model)`);
+  }
+  return p;
+}
 
 // ---------------------------------------------------------------------------
 // Context loader
@@ -182,7 +211,7 @@ export async function generateSubSegmentImage(
     instructionVersionBase = "override";
     instructionVersionOverlay = "override";
   } else {
-    const llmProvider = (process.env.PROMPT_WRITER ?? "gemini") as LLMProvider;
+    const llmProvider = resolvePromptWriter();
     const llmClient = getLLMClient(llmProvider);
     const llmStart = Date.now();
     const llmResult = await llmClient.generate({
@@ -210,7 +239,7 @@ export async function generateSubSegmentImage(
   }
 
   // Step 4 — generate the image
-  const imageGenProvider = (process.env.IMAGE_GENERATOR ?? "imagen") as "gemini" | "imagen";
+  const imageGenProvider = resolveImageGenerator();
   const imageGenerator = getImageGenerator(imageGenProvider);
   const imageStart = Date.now();
   const imageResult = await imageGenerator.generate(imagePrompt);
