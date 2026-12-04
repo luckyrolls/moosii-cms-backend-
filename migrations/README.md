@@ -47,7 +47,7 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
-onward track: **000a APPLIED (2026-12-04) · 000 DRAFT (blocked, see its entry) · 001 DRAFT**.)
+onward track: **000a + 000 APPLIED (2026-12-04) · 001 DRAFT** (001 waits for Mark's sign-up).)
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1845,9 +1845,9 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   896/896, authenticated 1016/1016, anon EXECUTE on public functions 24/24, authenticated 26/26
   (60 functions either side, excluding Supabase's `rls_auto_enable`). Before the apply those were
   1064 / 1064 / 61 / 61 — i.e. anon could execute EVERY public function.
-- **onward/000 — bootstrap a fresh onward project** — **DRAFT (pending apply) — ⚠ BLOCKED: one
-  line cannot run on onward as committed; see the trap at the foot of this entry (2026-12-04).**
-  Run once on a NEW project restored from a post-137 Moosii schema dump. Adds what a dump does not carry (the onward
+- **onward/000 — bootstrap a fresh onward project** — **APPLIED onward (2026-12-04),** after the
+  one-line VERIFY fix recorded at the foot of this entry. Run once on a NEW project restored from a
+  post-137 Moosii schema dump. Adds what a dump does not carry (the onward
   equivalent of financial's 087 + 088 + 128's seed): the three `auth.users` triggers; the three
   `storage.objects` triggers; `sync_image_assets_from_storage` rebuilt from the dumped body with
   ONLY the project ref swapped for the `onward_ref` parameter; the `lessons` bucket; seed rows
@@ -1867,10 +1867,26 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   so `cron.job` is absent there and present on financial and Moosii — which is why this file, the
   only onward-only one, is where it surfaces. (`vault.secrets` on the next line is safe today only
   because supabase_vault IS a new-project default; the same line would fail if it were not.)
-  **FIX (proposed, not yet committed):** nest the guard so the reference is never planned unless
-  the relation exists, and read it dynamically —
-  `IF to_regclass('cron.job') IS NOT NULL THEN EXECUTE 'SELECT EXISTS (SELECT 1 FROM cron.job)' INTO v_any; IF v_any THEN RAISE EXCEPTION … END IF; END IF;`
-  — and the same for `vault.secrets`. Nothing else in the file changes.
+  **FIXED (committed 2026-12-04, Mark's go):** both guards nested with a dynamic
+  `EXECUTE 'SELECT EXISTS (…)' INTO v_any`, so the relation is never planned unless it exists.
+  `vault.secrets` got the same shape even though supabase_vault IS a new-project default —
+  relying on that is what caused this. Only VERIFY changed; PRE-CHECK, the installed objects and
+  the seeds are untouched.
+  Onward 2026-12-04, second rehearsal clean, then applied: `onward 000 PRE-CHECK ok: ref
+  kgidcpuvsktqwwrzyvne, domain row (none yet)` → 6 × (DROP TRIGGER … skipping / CREATE TRIGGER) →
+  `onward 000: sync_image_assets_from_storage now targets https://kgidcpuvsktqwwrzyvne.supabase.co`
+  → 4 × `INSERT 0 1` (bucket, domain, consts, catalog_mode_switches) → `onward 000 VERIFY ok: 6
+  triggers, sync → kgidcpuvsktqwwrzyvne, lessons bucket, domain/consts/catalog seeded, no prompts`
+  → COMMIT, psql exit 0.
+  Post-apply read-only: `app_settings.domain` = `onward`; `consts` row 1 (mlp_limit 20, daily 50,
+  moosi 10); `current_catalog_mode()` = `live`; `lessons` bucket public, 52428800; all 6 named
+  triggers present; the sync function targets `https://kgidcpuvsktqwwrzyvne.supabase.co` and names
+  neither other project; `prompts`/`prompt_blocks` 0/0 (D4); 000a's 896 anon table grants intact;
+  0 tracks, 0 lessons, 0 auth users.
+  ⚠ **The file's own rolled-back trigger check (foot of the file) has NOT been run** — the local
+  sandbox refused the `INSERT INTO auth.users`, rollback or not. It writes nothing; run it by hand
+  to prove `create_new_user` and the storage sync fire at runtime, or let step 17's smoke test
+  cover it.
 - **onward/001 — Mark's CMS profile** — **DRAFT (pending apply).** After Mark's onward auth
   account exists (`mark_uid` parameter): `super_admin`, `can_review_editorial = true`,
   `can_approve_clinical = false`, `can_publish = false` (D1). VERIFY asserts zero clinical
