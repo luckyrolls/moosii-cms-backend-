@@ -40,11 +40,14 @@ but has no file in the repo (see its entry). The **financial** project was built
 dump of Moosii (confirmed 2026-09-12), so it carries the same schema through 068, and its
 `app_settings.domain` is set to `'financial'`. ⚠ **From 069 the high-water is tracked PER PROJECT**
 — financial and Moosii — per the apply-order rule under "Applying a new migration".
-**THIRD PROJECT — onward (life after cancer), from 2026-12-02:** not yet created. It will be built
-from a schema-only dump of Moosii taken AFTER **137** is applied there, then bootstrapped by the
-ONWARD-ONLY files in `migrations/onward/` (000, 001 — their own track, see "Onward track" below).
-Its high-water starts at Moosii's at the moment of the dump (137 or later) and is tracked per
-project from then on: **onward — (not created)**.)
+**THIRD PROJECT — onward (life after cancer), from 2026-12-02:** CREATED. Project ref
+`kgidcpuvsktqwwrzyvne`, system_identifier **7709921036448056681**, PG 17.12, us-east-1, free org.
+Built from a schema-only dump of Moosii taken AFTER **137** was applied there (restore DONE
+2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001 —
+their own track, see "Onward track" below).
+Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
+on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
+onward track: **000a APPLIED (2026-12-04) · 000 DRAFT (blocked, see its entry) · 001 DRAFT**.)
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1818,8 +1821,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   No types regen (no column or table change; `database.types.ts` does not carry indexes).
   **UNDO:** `DROP INDEX IF EXISTS` on all three names. No rows are written, so the undo is
   complete.
-- **onward/000a — make onward's `public` privileges exactly Moosii's** — **DRAFT (pending apply).
-  Run BEFORE 000.** The restore left onward with 1,540 grants Moosii does not have (all to
+- **onward/000a — make onward's `public` privileges exactly Moosii's** — **APPLIED onward
+  (2026-12-04). Ran BEFORE 000.** The restore left onward with 1,540 grants Moosii does not have (all to
   anon/authenticated: 217 table, 1,253 column, 70 function — 26 SECURITY DEFINER functions such as
   `set_card_review_state` and `reset_test_account` callable with the anon key). Cause: the trap in
   the checklist below. GENERATED from Moosii's live ACLs (read-only): REVOKE ALL from PUBLIC/anon/
@@ -1833,8 +1836,18 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   What remains anon-executable among SECURITY DEFINER functions is Moosii's own set: 12 trigger
   functions (not callable via the API) and `renumber_track_priorities` /
   `renumber_track_priority_order`, kept open on purpose by 094/095 (they raise unless `is_admin()`).
-- **onward/000 — bootstrap a fresh onward project** — **DRAFT (pending apply).** Run once on a NEW
-  project restored from a post-137 Moosii schema dump. Adds what a dump does not carry (the onward
+  Onward 2026-12-04: PRE-CHECK dry-evaluated read-only first (fingerprint `eeb6fcdfceaac226a36e245bb2753fe4`,
+  3,969 grants — exactly the documented post-restore state), then a full COMMIT→ROLLBACK rehearsal
+  clean, then applied: `onward 000a PRE-CHECK ok: system_identifier 7709921036448056681, fingerprint
+  eeb6fcdfceaac226a36e245bb2753fe4 (3969 grants)` → `onward 000a VERIFY ok: privileges = Moosii's
+  (3226 grants); SECURITY DEFINER functions anon can execute (besides is_admin/is_super_admin): 14`
+  → COMMIT. Post-apply read-only, onward vs Moosii — **identical on all four**: anon table grants
+  896/896, authenticated 1016/1016, anon EXECUTE on public functions 24/24, authenticated 26/26
+  (60 functions either side, excluding Supabase's `rls_auto_enable`). Before the apply those were
+  1064 / 1064 / 61 / 61 — i.e. anon could execute EVERY public function.
+- **onward/000 — bootstrap a fresh onward project** — **DRAFT (pending apply) — ⚠ BLOCKED: one
+  line cannot run on onward as committed; see the trap at the foot of this entry (2026-12-04).**
+  Run once on a NEW project restored from a post-137 Moosii schema dump. Adds what a dump does not carry (the onward
   equivalent of financial's 087 + 088 + 128's seed): the three `auth.users` triggers; the three
   `storage.objects` triggers; `sync_image_assets_from_storage` rebuilt from the dumped body with
   ONLY the project ref swapped for the `onward_ref` parameter; the `lessons` bucket; seed rows
@@ -1842,6 +1855,22 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `live`. NO prompt rows (generation off, D4), no cron, no Vault — VERIFY asserts all three empty.
   PRE-CHECK refuses unless `app_settings` is empty (or already onward), the schema is 136+137, the
   ref is not Moosii's or financial's, and the five trigger-function bodies are the known ones.
+  Onward 2026-12-04: all 8 PRE-CHECK conditions dry-evaluated read-only — all PASS. The full
+  COMMIT→ROLLBACK rehearsal then FAILED in VERIFY, writing nothing (psql exit 3, whole transaction
+  rolled back; onward re-verified unchanged afterwards — `app_settings`/`consts`/`catalog_mode_switches`
+  all 0 rows, no buckets, sync function still naming Moosii, 000a's privileges intact).
+  ⚠ **THE TRAP — a `to_regclass` guard does NOT protect a static reference to a missing relation.**
+  VERIFY's line `IF to_regclass('cron.job') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job)` raises
+  `ERROR: relation "cron.job" does not exist`. PL/pgSQL PLANS the whole IF condition before
+  evaluating it, so `cron.job` must resolve even though the guard is false; `AND` does not
+  short-circuit at plan time. **pg_cron is deliberately NOT enabled on onward** (stand-up step 4),
+  so `cron.job` is absent there and present on financial and Moosii — which is why this file, the
+  only onward-only one, is where it surfaces. (`vault.secrets` on the next line is safe today only
+  because supabase_vault IS a new-project default; the same line would fail if it were not.)
+  **FIX (proposed, not yet committed):** nest the guard so the reference is never planned unless
+  the relation exists, and read it dynamically —
+  `IF to_regclass('cron.job') IS NOT NULL THEN EXECUTE 'SELECT EXISTS (SELECT 1 FROM cron.job)' INTO v_any; IF v_any THEN RAISE EXCEPTION … END IF; END IF;`
+  — and the same for `vault.secrets`. Nothing else in the file changes.
 - **onward/001 — Mark's CMS profile** — **DRAFT (pending apply).** After Mark's onward auth
   account exists (`mark_uid` parameter): `super_admin`, `can_review_editorial = true`,
   `can_approve_clinical = false`, `can_publish = false` (D1). VERIFY asserts zero clinical

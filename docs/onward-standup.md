@@ -16,12 +16,12 @@ file as-is (CLAUDE.md "Migrations").
 | 3 | Mark | **Create the Supabase project** `moosii-onward` in **us-east-1** (Moosii's region; financial is in ca-central-1), in a **separate FREE Supabase org**, not the Moosii org (Mark, 2026-12-02; saves ~$10/mo). See "Free-tier project" below for what that costs us. Note the **project ref** (the 20 letters in `https://<ref>.supabase.co`), the anon key, the service-role key and the DB connection string. |
 | 4 | Mark | **Extensions:** leave the defaults a new project ships with (pgcrypto, uuid-ossp, pg_stat_statements, supabase_vault, pg_graphql). Moosii's `public` schema depends on none of the others (checked 2026-12-02: column defaults use only `gen_random_uuid`, `now`, `auth.uid`). **Do NOT enable** `pg_cron` or `pg_net` (nothing is scheduled on onward), or `pgjwt` / `pgsodium` (Moosii legacy). |
 | 5 | Mark | **Auth settings** (none of this is in a dump):<br>• **Providers → Email:** enabled; **"Allow new users to sign up" OFF** (internal tool; the CMS also calls `signInWithOtp` with `shouldCreateUser: false`); **Email OTP length 6**.<br>• **Email template: leave the default Magic Link template (decided 2026-12-02).** Supabase does not allow template edits on its built-in email service, only with custom SMTP. So onward signs in **via the link**: enter your email on the CMS login screen, then click the link in the email instead of typing a code. The CMS uses a default supabase-js client (`moosii-cms` `src/lib/supabase.ts:15`), which picks up the session from the link when it opens the Site URL. **Untested until step 17.**<br>• **URL Configuration:** Site URL = the onward CMS origin, which the link-sign-in depends on; add it to Redirect URLs (and `http://localhost:5173` if you run the CMS locally against onward).<br>• **SMTP:** the built-in sender (low hourly cap) is fine for one user.<br>• **Fallback, only if the link does not sign you in at step 17:** set up custom SMTP (Resend, with a separate API key: host `smtp.resend.com`, port `465`, user `resend`, password = the key, sender on a Resend-verified domain). Then edit **Magic Link** to show the code, as the CMS was designed for (`verifyOtp`, `src/auth/LoginScreen.tsx`): body with `{{ .Token }}` (e.g. *"Your Onward CMS sign-in code is **{{ .Token }}**. It expires in one hour."*) and no link. |
-| 6 | Mark | Put the onward connection string in local `.env` as **`ONWARD_DB_URL`** (never committed). Use the **Session pooler** string from the dashboard's **Connect** button (port 5432, user `postgres.<ref>`), not the direct `db.<ref>.supabase.co` one (IPv6-only on free). Copy the host from that dialog; don't assume it. Moosii and financial are on `aws-0-…`, but onward was given `aws-2-us-east-1.pooler.supabase.com`, and a wrong `aws-N` gives `tenant/user … not found` even with the right ref. To test the password without it landing in shell history, leave it out of the URL and let psql prompt: `psql "postgresql://postgres.<ref>@<host>:5432/postgres" -c "select current_user, version();"`. Tell the seat. |
-| 7 | Seat | **Confirm the connection** reaches onward (the `postgres.<ref>` user, `system_identifier`, an EMPTY `app_settings`). Read-only. |
-| 8 | Seat | **Re-dump Moosii AFTER 137** (read-only on Moosii): `pg_dump --schema-only --schema=public` **with privileges** (not `--no-privileges`: RLS policies, column grants and function REVOKEs ride on it), optionally `--exclude-table` the backup tables (`_segment_dedupe_backup`, `user_mlp_bs_backup`, `user_mlp_v2`, `repair_130_snapshot`). A dump taken before 137 will be refused by step 10's PRE-CHECK. |
-| 9 | Seat | On Mark's go, **restore the dump into onward**. Then run a read-only catalog diff against Moosii (function body md5s, `pg_policies`, column and routine privileges, triggers) and report. |
-| 9a | Seat | On Mark's go: **`migrations/onward/000a_privileges_match_moosii.sql`**. The restore does not reproduce Moosii's grants (Supabase's default privileges re-grant everything to anon/authenticated; see the `migrations/README.md` checklist). 000a revokes and re-grants until onward's privilege fingerprint equals Moosii's. **Must run before anything holds the anon key.** |
-| 10 | Seat | On Mark's go, after 9a: **`migrations/onward/000_bootstrap.sql`** with `-v onward_ref=<ref>`. Adds the auth and storage triggers, rebuilds `sync_image_assets_from_storage` for onward's URL, creates the `lessons` bucket, and seeds `app_settings.domain = 'onward'`, `consts` and the `live` catalog mode. No prompt rows, no cron, no Vault. Then run its rolled-back trigger check (at the foot of the file). |
+| 6 | Mark | **DONE.** Put the onward connection string in the per-project env files as **`ONWARD_DB_URL`** (never committed — see "Local env files" below; it belongs in ALL of them, not just `.env.onward`). Use the **Session pooler** string from the dashboard's **Connect** button (port 5432, user `postgres.<ref>`), not the direct `db.<ref>.supabase.co` one (IPv6-only on free). Copy the host from that dialog; don't assume it. Moosii and financial are on `aws-0-…`, but onward was given `aws-2-us-east-1.pooler.supabase.com`, and a wrong `aws-N` gives `tenant/user … not found` even with the right ref. To test the password without it landing in shell history, leave it out of the URL and let psql prompt: `psql "postgresql://postgres.<ref>@<host>:5432/postgres" -c "select current_user, version();"`. Tell the seat. |
+| 7 | Seat | **DONE 2026-12-04.** Confirmed read-only: user `postgres.kgidcpuvsktqwwrzyvne`, system_identifier **7709921036448056681**, PG 17.12, `app_settings` present and EMPTY (0 rows) — a different project from Moosii (`7481590244898220655`, PG 15.8) and financial (`7678069749886157684`, PG 17.6). |
+| 8 | Mark | **DONE 2026-12-02** (Mark's own `pg_dump`; see the restore entry in `migrations/README.md`). **Re-dump Moosii AFTER 137** (read-only on Moosii): `pg_dump --schema-only --schema=public` **with privileges** (not `--no-privileges`: RLS policies, column grants and function REVOKEs ride on it), optionally `--exclude-table` the backup tables (`_segment_dedupe_backup`, `user_mlp_bs_backup`, `user_mlp_v2`, `repair_130_snapshot`). A dump taken before 137 will be refused by step 10's PRE-CHECK. |
+| 9 | Mark | **DONE 2026-12-02** (Mark's go, Mark's own restore — `psql --single-transaction`, exit 0). Structure equals Moosii exactly: 117 tables, 35 views, 9 sequences, 60 functions, 356 policies, 96 triggers; 137's guard `b5e30823…`; zero rows. Re-confirmed read-only 2026-12-04. **Privileges did NOT match** → 9a. Two benign differences from Moosii, both to KEEP: onward has Supabase's newer `rls_auto_enable()` + `ensure_rls` event trigger (auto-enables RLS on any new `public` table — it enforces the CLAUDE.md rule rather than fighting it), and lacks Moosii's `pgsodium_trg_mask_update` (pgsodium deliberately not enabled, step 4). |
+| 9a | Seat | **APPLIED 2026-12-04** (Mark's go). onward's anon/authenticated grants now equal Moosii's exactly — anon table grants 896, authenticated 1016, anon EXECUTE on public functions 24, authenticated 26, both sides identical; before the apply they were 1064/1064/**61 of 61**/**61 of 61**. Full record in `migrations/README.md`. **`migrations/onward/000a_privileges_match_moosii.sql`**. The restore does not reproduce Moosii's grants (Supabase's default privileges re-grant everything to anon/authenticated; see the `migrations/README.md` checklist). 000a revokes and re-grants until onward's privilege fingerprint equals Moosii's. **Must run before anything holds the anon key.** |
+| 10 | Seat | **⚠ BLOCKED 2026-12-04 — the file cannot run on onward as committed.** All 8 PRE-CHECK conditions dry-evaluated PASS, but the COMMIT→ROLLBACK rehearsal failed in VERIFY: `IF to_regclass('cron.job') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job)` raises `relation "cron.job" does not exist`, because PL/pgSQL plans the whole IF condition before evaluating it and pg_cron is deliberately not enabled on onward (step 4). Nothing was written. One-line fix proposed in `migrations/README.md`; needs Mark's review + go. Then: **`migrations/onward/000_bootstrap.sql`** with `-v onward_ref=kgidcpuvsktqwwrzyvne`. Adds the auth and storage triggers, rebuilds `sync_image_assets_from_storage` for onward's URL, creates the `lessons` bucket, and seeds `app_settings.domain = 'onward'`, `consts` and the `live` catalog mode. No prompt rows, no cron, no Vault. Then run its rolled-back trigger check (at the foot of the file). |
 | 11 | Mark | **Create your onward account:** Authentication → Users → **Add user** (your email, "auto confirm"). The trigger creates your `user` row with no capabilities. Send the seat your onward **auth uid**. |
 | 12 | Seat | On Mark's go: **`migrations/onward/001_mark_admin.sql`** with `-v mark_uid=<uid>`. Makes you `super_admin` with editorial review, `can_approve_clinical = false` and `can_publish = false` (D1). VERIFY asserts zero clinical approvers and zero publishers. Record onward's high-water in `migrations/README.md`. |
 | 13 | Mark | **Render backend** (D7): new Web Service `moosii-onward-backend` from this repo, branch `master`, **Starter** instance, build `npm install && npm run build`, start `npm start`. Env vars below. |
@@ -43,6 +43,32 @@ for slice 1 (one author, draft content, no consumers), with two known costs:
 **Move the project to the paid org before a clinician approves real content on onward, or before
 any reader or app points at it.**
 
+## Local env files (this repo, from 2026-12-03)
+
+There is **no single `.env` any more** — one file per project, picked by a pointer
+(CLAUDE.md "How work is run"; `src/lib/envFiles.ts` holds the rule, `loadEnv.ts` the side effect):
+
+| File | What it is |
+|---|---|
+| `.env.onward` | onward's local config. `DOMAIN=onward`; `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` are onward's. **No provider/AI keys** — that is half the generation-off fence (D4), same as Render. |
+| `.env.active` | one word naming the live file; written by `npm run env:onward` (or `env:moosii` / `env:financial`), reported by `npm run env:which`. |
+
+Resolution order is `ENV_FILE=<path>` → `.env.active` → legacy `.env`. All of `.env*` except
+`.env.example` is gitignored AND refused by `.githooks/pre-commit`.
+
+⚠ **`MOOSII_DB_URL`, `FINANCIAL_DB_URL` and `ONWARD_DB_URL` live in EVERY one of those files, not
+just their own.** `loadEnv` loads exactly ONE file, and an apply runs FINANCIAL → ONWARD → MOOSII,
+so a migration session must be able to reach all three projects whichever env is active. If you
+rotate one, change all three files; this prints `1` when they agree:
+
+```powershell
+(Select-String '^ONWARD_DB_URL=' .env.moosii,.env.financial,.env.onward | % { $_.Line } | Sort-Object -Unique).Count
+```
+
+Note that `.env.onward` is for psql and a local dev server only. **The onward backend will not boot
+locally until step 10 seeds `app_settings.domain`** — the boot check FATALs on a DB with no domain
+row, which is invariant 4 working as intended, not a misconfiguration.
+
 ## Onward backend env (Render, step 13)
 
 | Var | Value |
@@ -50,7 +76,7 @@ any reader or app points at it.**
 | `DOMAIN` | `onward` |
 | `SUPABASE_URL` | `https://<onward ref>.supabase.co`, the **bare origin**. With `/rest/v1` appended, boot exits. |
 | `SUPABASE_SERVICE_ROLE_KEY` | onward's service-role key (Render only, never in the repo or the CMS) |
-| `INTERNAL_API_KEY` | a NEW random value for this service (`openssl rand -hex 32`); keep a copy as `ONWARD_INTERNAL_API_KEY` in local `.env` if you want to call its `/jobs` from a laptop |
+| `INTERNAL_API_KEY` | a NEW random value for this service (`openssl rand -hex 32`); keep a copy as `ONWARD_INTERNAL_API_KEY` in `.env.onward` if you want to call its `/jobs` from a laptop |
 | `ALLOWED_ORIGINS` | the onward CMS origin (comma-separated; add `http://localhost:5173` for local CMS dev) |
 
 **Leave unset (on purpose):**
