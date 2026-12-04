@@ -30,7 +30,7 @@ file as-is (CLAUDE.md "Migrations").
 | 16 | Mark | **DONE 2026-12-04** — live at **`cms-onward.onrender.com`**. **Render static site** for the onward CMS with `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` = onward's (the **anon** key, never service-role) and the backend URL = the onward service. Put its origin into the backend's `ALLOWED_ORIGINS` (step 13) and Supabase's Site/Redirect URLs (step 5). |
 | 17 | Mark + Seat | **PASSED 2026-12-04** (Mark, in the live CMS). Sign-in worked **only after custom SMTP** — see step 5: the default Magic Link template could not be edited to show `{{ .Token }}`, so Resend SMTP was set up and the template now carries the code. Then: track created, lesson created, image uploaded, **editorial approve works**; **clinical approve is not available and publish is refused** — D1 holds in the live stack, not just in 001's VERIFY.<br>Seat, read-only on onward after the test (`BEGIN TRANSACTION READ ONLY`): 1 track, 1 lesson, 1 segment, 1 sub_segment; **1 `image_assets` row, bucket `lessons`, `url` carrying onward's own project ref** and 1 `storage.objects` row — so **000's storage→`image_assets` sync trigger fires at runtime**, which closes step 10's ⚠; 1 `content_images` row; `sub_segments.review_state` = `editorial_reviewed` and 1 `content_approvals` row (the approve is audited); `segments.seg_status` still `pending`, and lessons `is_published` 0 / `published_by` 0 / `with_quiz` 0. **Smoke test:** sign in **via the emailed link** (step 5; if it does not sign you in, take step 5's SMTP + code fallback); open each admin screen; create a track and a lesson by hand; upload an image (an `image_assets` row with onward's URL appears); editorial-approve works; **publish is refused** (403 `publish_not_permitted`); editing a published lesson would be blocked (137, D2). |
 
-## Slice 2 — content generation (DRAFTED 2026-12-04, nothing applied)
+## Slice 2 — content generation (APPLIED 2026-12-04)
 
 Slice 1 left generation off on purpose (D4): no provider keys on Render, and no prompt rows in
 the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onward-prompts-draft.md`
@@ -49,7 +49,7 @@ the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onwa
 |---|---|---|
 | 18 | Mark | **DONE 2026-12-04** — ⚠1–⚠3 accepted as drafted (the adapted `card_positions` row, the word-boundary banned-word check, the literal lint phrases). **Review 002** — in particular the (b) rewrites and the three ⚠ decisions in `migrations/README.md`'s 002 entry (the `card_positions` row is NOT a byte-verbatim copy, the banned-word check is word-boundary based, and three of the draft's lint rules cannot be expressed by the engine). Then give the go. |
 | 19 | Seat | **APPLIED 2026-12-04** (Mark's go). Identity confirmed read-only first (ref `kgidcpuvsktqwwrzyvne`, system_identifier 7709921036448056681, PG 17.12, `domain = onward`, all five tables empty); COMMIT→ROLLBACK rehearsal on onward clean and provably wrote nothing; then `onward 002 VERIFY ok: 7 prompts …, 5 blocks, 1 size profile, 26 lint rules, 8 topics; schema hashes match; no banned word in any seeded text` → COMMIT, psql exit 0. Post-apply: 7 / 5 / 1 / 26 / 8 rows, 0 carriage returns, the (c) list absent, and every verbatim md5 matching live Moosii (or financial, for the two null-age schemas). Full record in `migrations/README.md`. **Apply 002 to onward** — COMMIT→ROLLBACK rehearsal first (000 proved why), then the apply, then the reconciliation entry. ONWARD ONLY: the PRE-CHECK refuses any other project and any non-empty table. |
-| 20 | Mark | **NEXT.** **Set the two API keys** on the onward Render service: `OPENAI_API_KEY` and `GEMINI_API_KEY`. That is the other half of the D4 fence — until both exist, every generation job fails cleanly with "… is not set". Nothing else is needed; `PROMPT_WRITER`, `IMAGE_GENERATOR`, `REVIEW_WRITER`, `QUESTIONNAIRE_WRITER`, `CLASSIFY_WRITER` and `BATCH_CONCURRENCY` all have working defaults. |
+| 20 | Mark | **DONE 2026-12-04.** **Set FOUR vars** on the onward Render service: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `IMAGE_GENERATOR=gemini` and `PROMPT_WRITER=openai`. The two keys are the other half of the D4 fence — until both exist, every generation job fails cleanly with "… is not set". **The two image vars are NOT optional**, despite what this row used to say: the code defaults are `imagen` / `gemini` and the first one does not exist any more, so image generation 404s without them. See "Image generation needs two env vars" below. `REVIEW_WRITER`, `QUESTIONNAIRE_WRITER`, `CLASSIFY_WRITER` and `BATCH_CONCURRENCY` genuinely do have working defaults. |
 | 21 | Mark + Seat | **Generation smoke test:** generate a lesson set on a track (needs topics — 002 seeds them, and `generate_lessons` throws on an empty `topics` table); generate segment content with the Steady Companion tone; run the three reviewers; generate one image and check it came from `prompts/image/onward/`. Confirm the lint hits land in `jobs.result.lint` and that nothing generated names a baby, child or parent. |
 
 **Still OFF after slice 2, on purpose:**
@@ -100,6 +100,35 @@ Two consequences worth knowing before anything is rotated or rebuilt:
 - The sender address must stay on a Resend-verified domain, and the template must keep
   `{{ .Token }}`. Reverting either breaks sign-in — the CMS has no link-based path.
 
+## Image generation needs two env vars (2026-12-04)
+
+Onward's first image job failed: Google returned **404 for `models/imagen-4.0-generate-001`**
+("not found for API version v1beta, method predict"). Mark fixed it on Render by copying Moosii's
+`IMAGE_GENERATOR` and `PROMPT_WRITER` values. Nothing was wrong with onward — **the code defaults
+are wrong**, and onward is simply the first service ever brought up without copying Moosii's env.
+
+- `IMAGE_GENERATOR` defaults to `imagen` (`src/jobs/handlers/generateSubSegmentImage.ts:213`), which
+  selects `imagen-4.0-generate-001` (`src/imagegen/providers/imagen.ts:5`). That model is **gone**:
+  a `v1beta/models` list on the live key returns 67 models and **not one `imagen-*`** among them.
+  This is not a stale version string — the whole family is absent from the Generative Language
+  endpoint the `@google/genai` SDK talks to. 404 is classified non-transient
+  (`src/lib/retry.ts:6`), so the job failed on the first attempt rather than retrying six times.
+- `PROMPT_WRITER` defaults to `gemini` (same file, line 185). That one works, but it is not what the
+  other two deployments run.
+- **What Moosii and financial actually use, from their own provenance columns (read-only):** every
+  one of Moosii's 929 `content_images` rows and all 98 of financial's carry
+  `image_generator_name = gemini-3.1-flash-image`; `ai_generation_log` agrees (1112 / 127 rows at
+  `operation = image_generate`, same model, nothing else). The prompt writer is `openai`
+  (`gpt-4o-2024-08-06`) on Moosii's last 908 images and on all of financial's — only 21 Moosii
+  images, all from 2026-07-06 or earlier, were written by gemini. So **`imagen` has never produced
+  a single image in either project**; the default has been dead since the providers landed
+  (`9e16fef`, 2026-06-03) and neither file has been touched since.
+
+Both vars are listed as REQUIRED in the Render table above. A code fix is proposed but not written:
+make `gemini` the default, validate the value instead of casting it, and delete the dead `imagen`
+provider. Boot-gating these vars was considered and rejected — it would break the generation-off
+fence a new deployment needs in its slice 1.
+
 ## Local env files (this repo, from 2026-12-03)
 
 There is **no single `.env` any more** — one file per project, picked by a pointer
@@ -137,12 +166,16 @@ Note that `.env.onward` is for psql and a local dev server only; `SUPABASE_URL` 
 | `SUPABASE_SERVICE_ROLE_KEY` | onward's service-role key (Render only, never in the repo or the CMS) |
 | `INTERNAL_API_KEY` | a NEW random value for this service (`openssl rand -hex 32`); keep a copy as `ONWARD_INTERNAL_API_KEY` in `.env.onward` if you want to call its `/jobs` from a laptop |
 | `ALLOWED_ORIGINS` | the onward CMS origin (comma-separated; add `http://localhost:5173` for local CMS dev) |
+| `IMAGE_GENERATOR` | **`gemini`** — REQUIRED once generation is on. The code default (`imagen`) is dead; see below. |
+| `PROMPT_WRITER` | **`openai`** — REQUIRED once generation is on, to match what Moosii and financial actually run. The code default is `gemini`, which works but is a different model from the other two deployments. |
+| `OPENAI_API_KEY`, `GEMINI_API_KEY` | set once generation is on (step 20). Both are needed: OpenAI writes the image prompt and all the content, Gemini generates the image bytes and runs the reviewers. |
 
 **Leave unset (on purpose):**
 - `OPENAI_API_KEY`, `GEMINI_API_KEY`, `PROMPT_WRITER`, `IMAGE_GENERATOR`, `QUESTIONNAIRE_WRITER`,
-  `CLASSIFY_WRITER`, `REVIEW_WRITER`. This is half of the generation-off fence (D4). The backend
-  boots without them, and every generation job fails cleanly with "… is not set". The other half
-  is that onward has no prompt rows.
+  `CLASSIFY_WRITER`, `REVIEW_WRITER`. This was half of the generation-off fence (D4) **in slice 1
+  only**. The backend boots without them, and every generation job fails cleanly with "… is not
+  set"; the other half is that onward had no prompt rows. **Superseded by slice 2** — 002 seeded
+  the prompt rows, so the fence is down and the four vars in the table above are now required.
 - `FACTS_API_KEY`, `MX_*`, `DEMO_ACCESS_CODE`: financial only. Facts and demo routes 404 on onward.
 - No CRON key and no Resend key: nothing in the backend reads either (the email digest is not built).
   Onward DOES use Resend, but only as Supabase's SMTP provider — that key is held in the Supabase
