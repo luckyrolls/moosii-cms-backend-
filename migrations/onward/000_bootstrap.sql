@@ -218,6 +218,7 @@ DECLARE
     'CREATE TRIGGER trg_sync_image_assets_from_storage_upd AFTER UPDATE OF name, bucket_id ON storage.objects FOR EACH ROW EXECUTE FUNCTION sync_image_assets_from_storage()'
   ];
   r record;
+  v_any  boolean;
 BEGIN
   -- Triggers: exactly Moosii's six definitions (pg_get_triggerdef as read on Moosii, 2026-12-02).
   SELECT array_agg(pg_get_triggerdef(t.oid) ORDER BY t.tgname) INTO v_defs
@@ -263,11 +264,25 @@ BEGIN
   END IF;
 
   -- Nothing scheduled, no secrets (where those extensions exist at all).
-  IF to_regclass('cron.job') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job) THEN
-    RAISE EXCEPTION 'onward 000 VERIFY: cron.job is not empty — nothing should be scheduled on onward';
+  -- ⚠ The guard MUST be nested and the read MUST be dynamic. A single
+  --     IF to_regclass('cron.job') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job)
+  -- raises `relation "cron.job" does not exist`: PL/pgSQL PLANS the whole IF condition before
+  -- evaluating it, so the static reference has to resolve even though the guard is false — `AND`
+  -- does not short-circuit at plan time. pg_cron is deliberately NOT enabled on onward (stand-up
+  -- step 4), so cron.job is absent there and present on financial and Moosii, which is why this
+  -- onward-only file is where it surfaced (rehearsal, 2026-12-04). supabase_vault IS a new-project
+  -- default so vault.secrets exists today, but it gets the same shape rather than relying on that.
+  IF to_regclass('cron.job') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM cron.job)' INTO v_any;
+    IF v_any THEN
+      RAISE EXCEPTION 'onward 000 VERIFY: cron.job is not empty — nothing should be scheduled on onward';
+    END IF;
   END IF;
-  IF to_regclass('vault.secrets') IS NOT NULL AND EXISTS (SELECT 1 FROM vault.secrets) THEN
-    RAISE EXCEPTION 'onward 000 VERIFY: vault.secrets is not empty';
+  IF to_regclass('vault.secrets') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM vault.secrets)' INTO v_any;
+    IF v_any THEN
+      RAISE EXCEPTION 'onward 000 VERIFY: vault.secrets is not empty';
+    END IF;
   END IF;
 
   RAISE NOTICE 'onward 000 VERIFY ok: 6 triggers, sync → %, lessons bucket, domain/consts/catalog seeded, no prompts', v_ref;
