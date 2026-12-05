@@ -50,8 +50,9 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
-onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04)**, with **onward/004
-(the `activity_set` prompt row) committed as DRAFT and APPLIED NOWHERE**. The project is
+onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
+(2026-12-05)** — 004 is the `activity_set` prompt row, so onward can generate on an activity
+track. The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
 (`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, the Render keys are
 set (stand-up step 20 DONE 2026-12-04 — `OPENAI_API_KEY`, `GEMINI_API_KEY`,
@@ -2180,8 +2181,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   predicted by flag 5 is visible: `Preparing for a checkup` and `After the Bell: What Now?` both
   sit at priority 100 / order 2.
 
-- **onward/004 — the `activity_set` prompt row** — **DRAFT (pending apply) · rehearsed on onward
-  2026-12-04.** *** ONWARD ONLY ***. ADDITIVE: ONE `INSERT` into `public.prompts`. No DDL, no
+- **onward/004 — the `activity_set` prompt row** — **APPLIED onward (2026-12-05, Mark's go) ·
+  rehearsed 2026-12-04.** *** ONWARD ONLY ***. ADDITIVE: ONE `INSERT` into `public.prompts`. No DDL, no
   UPDATE, no DELETE, and it flags no track.
   **WHY.** 142 gave `tracks` the `is_activity_track` flag and decision A2 routes
   `generate_lessons` on a flagged track to `prompt_type = 'activity_set'` — but 142 deliberately
@@ -2237,6 +2238,25 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   prompt_types; the 7 pre-existing rows unchanged (same fingerprint); no carriage return, no banned
   word, all 7 guardrail phrases present` → `ROLLBACK`. A read-only re-check after it proved nothing
   was written (7 prompts rows, 0 `activity_set`).
+  **APPLY (onward, 2026-12-05, Mark's go).** Identity confirmed read-only first: `postgres`,
+  system_identifier 7709921036448056681, PG 17.12, `domain = onward`, 7 prompts rows, 0
+  `activity_set`, the active lesson row still at md5 `59a008aea88e96e03e9d6e22114d9332`; the
+  working-tree file identical to the commit (`caf8874`, 410 lines, 24,637 bytes, 0 CR, md5
+  `950813645dc6de53791bbc4c58f1656f`). The file ran exactly as committed:
+  `BEGIN` → `CREATE TABLE` (temp fingerprint) →
+  `NOTICE: onward 004 PRE-CHECK ok: domain=onward; no activity_set row yet; the active lesson row
+  carries the expected output_schema (md5 59a008aea88e96e03e9d6e22114d9332); 7 existing prompts
+  row(s) fingerprinted` → `INSERT 0 1` →
+  `NOTICE: onward 004 VERIFY ok: 1 active activity_set row (non-default, 9374 chars),
+  output_schema byte-identical to the lesson row (md5 59a008aea88e96e03e9d6e22114d9332, null-age
+  variant), model/temperature/max_tokens/question_count and all four block ids copied from it; 8
+  active prompt_types; the 7 pre-existing rows unchanged (same fingerprint); no carriage return,
+  no banned word, all 7 guardrail phrases present` → `COMMIT`, psql exit 0.
+  **Post-apply, read-only:** `prompts` 8. The `activity_set` row is `is_active`, not `default`,
+  gpt-4o / 0.7 / 3000 / 1 with NULL scope and tone — every one identical to the `lesson` row —
+  system_message 9,374 chars with no CR, and `output_schema` md5 equal to the lesson row's
+  (`59a008aea88e96e03e9d6e22114d9332`). The eight active types are
+  `activity_set,coverage_audit,lesson,quiz,review_best_practices,review_doc_grounded,review_factual_smell,segment`.
   **NO TYPES REGEN** — no column or table change.
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
   else is written.
