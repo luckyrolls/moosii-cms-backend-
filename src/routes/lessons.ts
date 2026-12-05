@@ -322,15 +322,12 @@ router.post("/coverage-accept", async (req: Request, res: Response): Promise<voi
 
   // A1: the one-row track lookup this route did not have. The TRACK decides lessons.kind, so an
   // accept onto an activity track must stamp 'activity' — otherwise one track would hold both
-  // kinds, which is exactly what the decision forbids. 142 bridge: read through the untyped `db`
-  // alias until gen:types knows tracks.is_activity_track.
-  const { data: track, error: trackErr } = await db
+  // kinds, which is exactly what the decision forbids.
+  const { data: track, error: trackErr } = await supabase
     .from("tracks").select("id, is_activity_track").eq("id", track_id).maybeSingle();
   if (trackErr) { apiError(res, 500, "db_error", trackErr.message); return; }
   if (!track) { apiError(res, 404, "track_not_found", `Track ${track_id} does not exist.`); return; }
-  const lessonKind = lessonKindForTrack(
-    (track as { is_activity_track?: boolean | null }).is_activity_track
-  );
+  const lessonKind = lessonKindForTrack(track.is_activity_track);
 
   const unresolved: string[] = [];
   const rows = proposals.map((p) => {

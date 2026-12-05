@@ -4909,6 +4909,7 @@ export type Database = {
           created_by: string | null;
           description: string | null;
           id: string;
+          is_activity_track: boolean;
           last_updated: string | null;
           mode_archived: boolean;
           order: number | null;
@@ -4926,6 +4927,7 @@ export type Database = {
           created_by?: string | null;
           description?: string | null;
           id?: string;
+          is_activity_track?: boolean;
           last_updated?: string | null;
           mode_archived?: boolean;
           order?: number | null;
@@ -4942,6 +4944,7 @@ export type Database = {
           created_by?: string | null;
           description?: string | null;
           id?: string;
+          is_activity_track?: boolean;
           last_updated?: string | null;
           mode_archived?: boolean;
           order?: number | null;

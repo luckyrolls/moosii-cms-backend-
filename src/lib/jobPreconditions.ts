@@ -89,19 +89,17 @@ export async function tagTrackRefs(
   return out;
 }
 
-/** A track's activity flag and name (A1, migration 142). 142 bridge: read through an untyped
- *  client until gen:types knows tracks.is_activity_track. */
+/** A track's activity flag and name (A1, migration 142). */
 export type ActivityTrackRef = { id: string; track_name: string | null; is_activity_track: boolean };
 
 export async function activityTrackRef(trackId: string): Promise<ActivityTrackRef | null> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (supabase as any)
+  const { data, error } = await supabase
     .from("tracks").select("id, track_name, is_activity_track").eq("id", trackId).maybeSingle();
   if (error) throw new Error(`Failed to load track ${trackId}: ${error.message}`);
   if (!data) return null;
   return {
-    id: data.id as string,
-    track_name: (data.track_name as string | null) ?? null,
+    id: data.id,
+    track_name: data.track_name ?? null,
     is_activity_track: data.is_activity_track === true,
   };
 }

@@ -132,11 +132,8 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
   if (typeof max_lessons !== "number" || max_lessons < 1)
     throw new Error("input.max_lessons is required and must be >= 1");
 
-  // Step 1 — track (name + description for the TRACK section)
-  // 142 bridge: tracks.is_activity_track lands with migration 142, so this one read goes through
-  // the untyped `db` alias. After the Moosii apply + npm run gen:types, switch it back to
-  // `supabase` and drop the cast at the read below.
-  const { data: track, error: trackErr } = await db
+  // Step 1 — track (name + description for the TRACK section, and the activity flag for step 4)
+  const { data: track, error: trackErr } = await supabase
     .from("tracks")
     .select("track_name, description, is_activity_track")
     .eq("id", track_id)
@@ -170,8 +167,7 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
   const usedPriorities = (existing ?? []).map((l) => l.priority).filter(Boolean) as number[];
 
   // Step 4 — prompt row + messages. An activity track reads its OWN prompt_type (A2).
-  // 142 bridge: drop the cast once gen:types knows tracks.is_activity_track.
-  const activityFlag = (track as { is_activity_track?: boolean | null }).is_activity_track;
+  const activityFlag = track.is_activity_track;
   const promptType = stubPromptTypeFor(activityFlag);
   const lessonKind: LessonKind = lessonKindForTrack(activityFlag);
   const promptRow = await loadLessonPromptRow(promptType);

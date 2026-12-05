@@ -127,17 +127,12 @@ export async function coverageAuditHandler(job: Job): Promise<unknown> {
 
   // Step 1 (VERBATIM from generate_lessons) — track name + description.
   const { data: track, error: trackErr } = await supabase
-    .from("tracks").select("track_name, description").eq("id", track_id).single();
+    .from("tracks").select("track_name, description, is_activity_track").eq("id", track_id).single();
   if (trackErr || !track) throw new Error(`Track not found: ${track_id} (${describeDbError(trackErr)})`);
   // A2: SECOND line of defence. POST /jobs refuses this with a 400 (jobPreconditions), but a job
   // row created any other way must not reach the model either — the audit is a lesson-coverage
   // engine and an activity set is not a coverage problem (docs/FINDINGS-activity-tracks.md §3).
-  // 142 bridge: its own untyped read until gen:types knows tracks.is_activity_track; then fold
-  // the column into the typed select above and delete this block's client cast.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: trackFlag } = await (supabase as any)
-    .from("tracks").select("is_activity_track").eq("id", track_id).maybeSingle();
-  if (trackFlag?.is_activity_track === true) {
+  if (track.is_activity_track === true) {
     throw new Error(
       `Track "${track.track_name ?? track_id}" is an activity track: the coverage audit only reads ` +
       `lesson coverage. Generate its activities with generate_lessons (activity_set prompt).`

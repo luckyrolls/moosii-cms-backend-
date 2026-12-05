@@ -157,7 +157,10 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   // Scoped to 'mem' ON PURPOSE. The archived LEGACY tracks of the same names
   // ("Gross Motor | Typical Dev" and friends) stay untouched, and a name existing there is not
   // a conflict — under migration 128 each group has its own tracks.
-  // 142 bridge: is_activity_track is read through the untyped `db` alias until gen:types knows it.
+  // `is_activity_track` is OPTIONAL here on purpose: the else-branch placeholder below stands for
+  // a track that does not exist yet, so it has no flag. The real flag is read back from the
+  // INSERT at step 5 (`track = created`) before `lessonKind` is computed, and a dry run returns
+  // long before that — so no row is ever stamped from the placeholder.
   let track: {
     id: string; track_name: string | null; test_group: string;
     archived_at: string | null; mode_archived: boolean;

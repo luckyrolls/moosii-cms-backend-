@@ -22,16 +22,15 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 141 · Moosii 141** (main);
+(Current APPLIED high-water, per project from 069: **financial 142 · Moosii 142** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
 did not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward,
 which is why financial goes 137 → 141 with nothing missing. **141 is SHARED and is now APPLIED on
 BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again.
-**142 is committed as DRAFT and is APPLIED NOWHERE** — it is rehearsed on financial only, so it
-does not move any project's high-water; the apply order is financial → onward → Moosii, each on
-its own go.
+**142 is APPLIED ON ALL THREE** (2026-12-04, one go for all three: financial → onward →
+Moosii), so financial, onward and Moosii are level at 142.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -49,7 +48,8 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001,
 002, 003 — their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
-on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
+on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
+142 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04)**. The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
 (`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, the Render keys are
@@ -1830,8 +1830,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DROP INDEX IF EXISTS` on all three names. No rows are written, so the undo is
   complete.
 - **142 — `tracks.is_activity_track`, and a trigger that freezes it once the track has lessons** —
-  **DRAFT (pending apply) · rehearsed on financial 2026-12-04.** SHARED (financial · onward ·
-  Moosii), apply order financial → onward → Moosii, each on its own go. ADDITIVE: one
+  **APPLIED financial · onward · Moosii (all three 2026-12-04, Mark's "go all 3").** SHARED
+  (financial · onward · Moosii), applied in that order. ADDITIVE: one
   `ADD COLUMN IF NOT EXISTS ... NOT NULL DEFAULT false`, one new function + trigger, two
   `COMMENT`s. No rows are read for a decision and none is written — every existing track keeps
   `false`, which is exactly today's behaviour.
@@ -1894,6 +1894,50 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   code is just an unread boolean.
   **TYPES.** `npm run gen:types` generates from MOOSII, so it runs only after the MOOSII apply; the
   three "142 bridge" casts come out in the same pass.
+  **APPLY — all three, 2026-12-04, Mark's one go.** The working-tree file was confirmed identical
+  to the commit first (`41af18f`, 298 lines, 17,778 bytes, 0 CR, md5 `a9a88290e937a36d9b21246d7e72a75d`)
+  and ran exactly as committed on each project, with identity confirmed read-only before each:
+  * **financial** (`postgres`, system_identifier 7678069749886157684, `domain=financial`, PG 17.6;
+    7 tracks / 7 live, 13 lessons of which 3 already `kind='activity'`; no column, no function).
+    `BEGIN` → `142 PRE-CHECK ok: domain=financial; 7 existing track(s) fingerprinted, none flagged
+    yet (the column does not exist)` → `ALTER TABLE` / `COMMENT` / `CREATE FUNCTION` / `COMMENT` /
+    `REVOKE` / `GRANT` / `DROP TRIGGER` (skipping notice) / `CREATE TRIGGER` →
+    `142 VERIFY ok: … guard exercised: refused-with-lessons + allowed-when-empty,
+    same-value-allowed; nothing left behind (fingerprint re-checked after the probes)` → `COMMIT`,
+    psql exit 0.
+  * **onward** (system_identifier 7709921036448056681, `domain=onward`, PG 17.12; 30 tracks / 30
+    live, 10 lessons across 3 tracks, 1 already an activity). Same sequence, PRE-CHECK and VERIFY
+    both naming **30** existing tracks, all three probes fired, `COMMIT`, psql exit 0.
+  * **Moosii** (system_identifier 7481590244898220655, `domain=moosii`, **PG 15.8**; 76 tracks /
+    38 live, 252 lessons across 31 tracks, 2 already activities, 5 triggers on `tracks`).
+    **Whole-file rehearsal first** (`COMMIT`→`ROLLBACK`, `-X -v ON_ERROR_STOP=1`): identical
+    output to the apply, so both `DO` blocks compiled on PG 15 before anything was committed —
+    including `information_schema.columns.column_default`, which renders as `false` on 15 exactly
+    as on 17, and the three sub-transaction probes. Then the apply: same sequence, PRE-CHECK and
+    VERIFY both naming **76** existing tracks, all three probes fired, `COMMIT`, psql exit 0.
+  **Post-apply, read-only, on each:** the column is `boolean` / `is_nullable=NO` /
+  `column_default=false`; **0 rows flagged** on all three (7, 30 and 76 tracks, live counts
+  unchanged at 7, 30 and 38); `tracks_activity_flag_guard` is `prosecdef=t` with
+  `proconfig={"search_path=public, pg_temp"}` and ACL exactly
+  `postgres=X/postgres | service_role=X/postgres` — so anon and authenticated hold no EXECUTE;
+  `pg_get_triggerdef` is `CREATE TRIGGER tracks_activity_flag_guard_trg BEFORE UPDATE OF
+  is_activity_track ON public.tracks FOR EACH ROW EXECUTE FUNCTION tracks_activity_flag_guard()`;
+  `tracks` went 5 → 6 non-internal triggers on each; `anon`/`authenticated` still hold table-level
+  SELECT on `tracks`, so the new column needed no column grant (as the header predicted).
+  **Moosii's two existing activities are untouched (A5):** "A short meditation" and "Singing and
+  Music Time", both `kind='activity'` on the **New Parents** track, which is `is_activity_track =
+  false` — the one pre-existing case the decision deliberately leaves as it is. Nothing was
+  written on any project beyond the DDL: every fingerprint matched before and after the probes.
+  **TYPES REGENERATED** in the same commit (`npm run gen:types`, from Moosii, after its apply):
+  exactly **3 added lines** — `is_activity_track: boolean` on `tracks` Row, and
+  `is_activity_track?: boolean` on Insert and Update. Nothing else moved. The five
+  "142 bridge" sites are gone: `coverageAudit.ts` folds the column into its typed track select and
+  loses its own extra read, `generateLessons.ts` reads it through the typed client with no cast,
+  `jobPreconditions.activityTrackRef` is typed, `routes/lessons.ts` coverage-accept is typed, and
+  `routes/tracks.ts` keeps `db` (it used it before 142 for its RPCs) with the comment rewritten to
+  say why the local type's flag stays OPTIONAL — the else-branch placeholder is a track that does
+  not exist yet, and the real flag is read back from the INSERT before `lessonKind` is computed.
+  `npx tsc --noEmit` clean; `npm test` 816 tests, 705 pass, 0 fail, 111 skipped.
   **UNDO:** `DROP TRIGGER tracks_activity_flag_guard_trg ON public.tracks;`
   `DROP FUNCTION public.tracks_activity_flag_guard();`
   `ALTER TABLE public.tracks DROP COLUMN is_activity_track;`. Nothing else is written, so the undo
