@@ -426,8 +426,21 @@ Body: {
 }
 → 202 { job_id: string }
 ```
+**ACTIVITY TRACKS (A1/A2, migration 142).** When `tracks.is_activity_track` is true, this job
+reads `prompt_type = 'activity_set'` instead of `'lesson'` — **the same stub output schema**, so
+the request, the response and every downstream step are unchanged — and every inserted row is
+stamped `lessons.kind = 'activity'`. The TRACK decides the kind: the output schema has no `kind`
+field and deliberately never gets one, so no model and no caller can set it. `jobs.result` reports
+both choices as `prompt_type` and `kind`. A domain that has flagged a track but not seeded its
+prompt fails the job with **`no activity_set prompt for this domain: … Seed one for this
+deployment, or clear tracks.is_activity_track.`** — seeding `activity_set` is a separate
+per-domain step, so there is no fallback to the lesson prompt. `activity_set` must be its own
+prompt_type rather than a second active `lesson` row: the loader is `.single()`, so two active rows
+of one type fail every run instead of picking one.
+
 System prompt + output schema + model/params are composed from the DB `prompts`
-row (`prompt_type = 'lesson'`, `is_active = true`) — NOT a source file. The
+row (`prompt_type = 'lesson'`, or `'activity_set'` on an activity track; `is_active = true`) —
+NOT a source file. The
 runtime user message supplies only data under bare section headers: TRACK
 (name/description/developmental window), AVAILABLE TOPICS (the `topics.name` set,
 injected verbatim), EXISTING LESSONS IN THIS TRACK (framed as "already covered —
@@ -500,7 +513,8 @@ POST /tracks/import
 Authorization: Bearer <admin jwt>
 Body: {
   dry_run?: boolean,              // default false
-  track: { id: string } | { name: string },   // EXACTLY one: add to, or create
+  track: { id: string }                       // EXACTLY one: add to, or create
+       | { name: string, is_activity_track?: boolean },
   test_group?: "live" | "mem" | "mdm",        // ABSENT = the CURRENT catalog mode's group
   generate_titles?: boolean,      // default TRUE — see 2a-tit
   topic_name: string,             // ONE topic for the whole sheet, by NAME
@@ -555,6 +569,15 @@ a row the plan did not match (a `lesson_name` collision on 061's index) — thos
 | `topic_id` | the sheet's one topic, resolved from `topic_name` |
 | `curator_note` | the caller's source stamp |
 | `track_id` | **always explicit** |
+| `kind` | **from the track**, never from the payload: `'activity'` if `tracks.is_activity_track`, else `'lesson'` |
+
+**ACTIVITY TRACKS (A1, migration 142).** `track.is_activity_track` is accepted ONLY on the
+`{ name }` form — the track this import CREATES. On the `{ id }` form it is **refused**
+(`422 validation_failed`, field `track.is_activity_track`) rather than silently ignored: an
+existing track's flag is the CMS's to set, and 142's trigger refuses to change it once the track
+has lessons. Omitted, a created track is an ordinary lesson track (the column's default). Either
+way every row this import writes is stamped `kind` from the track, so an import can never mix
+kinds inside a track. A non-boolean value is `422` with the same field.
 
 **⚠ `internal_name` is the key, not `lesson_name`** (migration 134's unique index on
 `(track_id, internal_name) WHERE internal_name IS NOT NULL AND archived_at IS NULL`). The
@@ -1461,7 +1484,10 @@ Body: {
 **Quiz on regen:** by default the quiz is left untouched (so after a card regen it
 may be stale relative to the new cards). Pass `generate_quiz: true` to also
 regenerate it — which **replaces** the segment's existing questions (never appends),
-sharing the job's `correlationId`; the result appears in `jobs.result.quiz`.
+sharing the job's `correlationId`; the result appears in `jobs.result.quiz`. **Not on an
+activity:** `generate_quiz: true` on a segment whose lesson is `kind='activity'` is refused with
+`400 activity_has_no_quiz` before the job row exists (§2d) — re-send without the flag to
+regenerate the content alone.
 
 **Images on regen:** regenerated cards' images no longer fit the new text, so they are
 PURGED — the `content_images` rows, the storage files, and their `image_assets` rows
@@ -1573,6 +1599,17 @@ Both regen paths also run the voice lint (`lint`, same shape as §2b). Note: a
 ---
 
 ### 2d. Generate / regenerate quiz — DELIVERED
+
+**NEVER FOR AN ACTIVITY (A4, structural).** A quiz tests what a reader has read; an activity is
+something they DO, so there is nothing to test. Three layers enforce it, and none of them writes
+`lessons.with_quiz` (invariant 10 — it is derived):
+- `generate_quiz` on a segment whose lesson is `kind='activity'` → **`400 activity_has_no_quiz`**.
+- `regen_segment_content` with `generate_quiz: true` on such a segment → the same 400, which names
+  re-sending without the flag. Content-only regeneration of an activity is unaffected.
+- the track batch and the pipeline never plan one: `quizSkipReason` reports it as
+  `skipped_by_reason.activity` (`src/lib/approvalSafety.ts`), which predates this slice
+  (2026-11-25).
+
 ```
 POST /jobs
 Authorization: Bearer <jwt>
@@ -2592,6 +2629,15 @@ the comparative gap-fill that `generate_lessons` already does — the **analysis
 NOTHING**; a human picks; a separate **sync accept** inserts via the same atomic RPC. No
 generation-pipeline change.
 
+**NOT ON AN ACTIVITY TRACK (A2, 2026-12-04).** `POST /jobs { type:"coverage_audit" }` on a track
+whose `is_activity_track` is true is **`400 activity_track_not_auditable`**, named by the
+precondition before any job row exists, and the handler refuses a job created any other way as a
+second line of defence. The audit is a lesson-COVERAGE engine — it maps which subtopics a track
+covers and proposes the stubs that fill the gaps — and a set of activities is not a coverage
+problem, so it would be answered badly rather than usefully
+(`docs/FINDINGS-activity-tracks.md` §3). Generate an activity track's content with
+`generate_lessons` (which reads `activity_set`).
+
 **Analyze — `POST /jobs { type:"coverage_audit" }`** (admin/internal). Async job (202 +
 job; poll `jobs.result`).
 ```
@@ -2634,7 +2680,11 @@ prompt forbids padding, and no code cap is enforced because accept is human-gate
 per-proposal). Prompt: a `prompts` row, `prompt_type='coverage_audit'` (migration 0006 —
 derived from the `'lesson'` system_message, six sections byte-identical).
 
-**Accept — `POST /lessons/coverage-accept`** (admin JWT). **Sync** (an insert, no LLM).
+**Accept — `POST /lessons/coverage-accept`** (admin JWT). **Sync** (an insert, no LLM). Since
+2026-12-04 it reads the track row first, so it now answers **`404 track_not_found`** for a
+`track_id` that does not exist (previously the RPC would have failed with an FK error as a 500),
+and it stamps `lessons.kind` from `tracks.is_activity_track` exactly as `generate_lessons` does —
+an accept can never mix kinds inside a track.
 Per-proposal — the CMS sends only the picked proposals (they aren't stored):
 ```
 body: { track_id, proposals: [ { lesson_name, description, min_child_age, max_child_age, topic, priority,
@@ -2752,7 +2802,9 @@ jobs.result = {
   skipped_approved: number,  // approved units left alone = approved_content + approved_images
   skipped_by_reason: {       // slice A1 — every skip, named; every key always present
     published: number, archived: number, approved_images: number,
-    approved_content: number, resume: number, no_content: number
+    approved_content: number, resume: number, no_content: number,
+    activity: number,          // a quiz the plan refused: the lesson is kind='activity'
+    not_editorially_approved: number, content_failed: number
   },
   current_unit: string | null,   // e.g. "content:<seg_id>" | "quiz:<seg_id>"
   errors: [ { unit: string, message: string } ],
@@ -2854,9 +2906,11 @@ jobs.result = {
   status: 'running' | 'succeeded' | 'completed_with_errors',
   total, done, failed,
   skipped_no_content,        // slots not planned because their segment has no content
-  skipped_by_reason: {       // slice A1 — same six keys as §2f; published/archived/no_content
-    published: number, archived: number, approved_images: number,
-    approved_content: number, resume: number, no_content: number
+  skipped_by_reason: {       // slice A1 — the SAME keys as §2f (`SKIP_REASONS`), every key
+    published: number, archived: number, approved_images: number,   // always present; the
+    approved_content: number, resume: number, no_content: number,   // image batch only ever
+    activity: number, not_editorially_approved: number,             // fires published /
+    content_failed: number                                          // archived / no_content
   },
   current_unit: string | null,   // "image:<sub_segment_id>"
   errors: [ { unit, message } ],
@@ -4383,6 +4437,39 @@ defaults to `legacy`. A `BEFORE UPDATE OF archived_at` trigger forces `mode_arch
 whenever someone changes `archived_at` without touching `mode_archived`, which is what a
 CMS-direct or SQL-editor archive looks like — so a human's decision reads as manual and survives
 every later switch.
+
+### `tracks.is_activity_track` — the flag, and the trigger that freezes it (migration 142)
+
+`is_activity_track boolean NOT NULL DEFAULT false`. True means **everything generated on this
+track is an activity**: `generate_lessons` loads the `activity_set` prompt (§2a), every insert
+path stamps `lessons.kind = 'activity'`, the coverage audit refuses the track (§2m) and no quiz is
+ever planned or generated for its segments (§2d). False — the default, and every pre-142 row — is
+an ordinary lesson track and behaves exactly as before. There is no mixing inside a track.
+
+The CMS **writes `tracks` directly**, so the flag is set on INSERT (or, for an import-created
+track, via `track.is_activity_track` — §2a-imp). It is NOT in a route payload because there is no
+track create/update route.
+
+**It freezes once the track has lessons.** A `BEFORE UPDATE OF is_activity_track` trigger
+(`public.tracks_activity_flag_guard()`) refuses any change to the flag when
+`EXISTS (SELECT 1 FROM lessons WHERE track_id = NEW.id)`:
+
+```
+ERROR:  track "Getting Started" already has 12 lesson(s), so is_activity_track can no longer
+        change (false → true). Create a separate track for the other kind, or archive/delete
+        this track's lessons first.
+SQLSTATE: 23514 (check_violation)
+HINT:     activity_track_has_lessons
+```
+
+**The CMS keys off the HINT, not the message** — the message names the track and the count and
+may be reworded; `activity_track_has_lessons` is the stable string. The guard exists because the
+flip itself is silent: flipping it does NOT restamp the lessons already on the track, so a track
+could otherwise end up flagged one way with rows of the other kind. (Un-flagging a track whose
+activities carry `followup_after_days` / `verify_fact_key` would ALSO fail, at 107's CHECK, as a
+plain `23514` with no HINT — the trigger fires first, so that path is unreachable in practice.)
+
+A track with no lessons can still be flipped freely, in either direction.
 
 ### The same-group rule
 

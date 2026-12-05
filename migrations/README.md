@@ -28,8 +28,11 @@ high-water number is bumped as migrations are added.
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
 did not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward,
 which is why financial goes 137 → 141 with nothing missing. **141 is SHARED and is now APPLIED on
-BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again;
-prompt track **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
+BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again.
+**142 is committed as DRAFT and is APPLIED NOWHERE** — it is rehearsed on financial only, so it
+does not move any project's high-water; the apply order is financial → onward → Moosii, each on
+its own go.
+Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
 APPLIED to their own prompt-track high-water. Both projects share 008..074, 076..081, 086, 092..095, 098..099, 101..105, 107..113, 115, 117, 118, 119, 120, 125, 126, 127 and 128; **075 is financial-only** (decision D6);
@@ -1826,6 +1829,60 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   No types regen (no column or table change; `database.types.ts` does not carry indexes).
   **UNDO:** `DROP INDEX IF EXISTS` on all three names. No rows are written, so the undo is
   complete.
+- **142 — `tracks.is_activity_track`, and a trigger that freezes it once the track has lessons** —
+  **DRAFT (pending apply) · rehearsed on financial 2026-12-04.** SHARED (financial · onward ·
+  Moosii), apply order financial → onward → Moosii, each on its own go. ADDITIVE: one
+  `ADD COLUMN IF NOT EXISTS ... NOT NULL DEFAULT false`, one new function + trigger, two
+  `COMMENT`s. No rows are read for a decision and none is written — every existing track keeps
+  `false`, which is exactly today's behaviour.
+  **WHY (decision A1, Mark 2026-12-04, `docs/FINDINGS-activity-tracks.md`).** Activities get their
+  OWN tracks and the MLP merges them into the path; nothing mixes lessons and activities inside one
+  track. The flag is the single place that decision is recorded: `generate_lessons` reads
+  `prompt_type = 'activity_set'` on a flagged track, and all three insert paths stamp
+  `lessons.kind` from it (the output schema has no `kind` field and deliberately never gets one).
+  **WHY THE GUARD.** Flipping the flag is SILENT — it does not restamp the lessons already on the
+  track — so a flip after generation would leave a flagged track full of `kind='lesson'` rows (or
+  the reverse). `BEFORE UPDATE OF is_activity_track` → `public.tracks_activity_flag_guard()`
+  RAISEs `check_violation` with **`HINT = 'activity_track_has_lessons'`** when the track has any
+  lesson; the message names the track and the count. The HINT is the stable string the CMS keys
+  off. A track with no lessons flips freely, either way. The function is SECURITY DEFINER,
+  `search_path = public, pg_temp`, REVOKEd from PUBLIC/anon/authenticated and GRANTed to
+  `service_role` (the standing rule; a trigger fires regardless of EXECUTE privilege).
+  **NOT TOUCHED, stated explicitly in the header:** `create_lessons_with_segments` (107 already
+  passes `coalesce(l.kind,'lesson')` through `jsonb_populate_recordset`, so the payload gaining
+  `kind` needs no DB change), `mlp_item_pool`, `user_active_tracks_for_user`, RLS and grants
+  (`tracks` carries TABLE-level privileges for anon/authenticated, so the new column is readable
+  without a `GRANT SELECT (col)` — unlike 107 on `lessons`, which is column-granted).
+  **INVARIANTS 1 AND 8 ARE NOT AFFECTED** — the MLP pool is an explicit column list over `lessons`
+  UNION ALL `questionnaire` with no `kind` and no join to `tracks`.
+  **PRE-CHECK:** `domain IN ('financial','onward','moosii')`; fingerprints every existing `tracks`
+  row (count, live count, and an md5 over id + the 10 mutable columns) into a temp table.
+  **VERIFY (4a–4e):** the column is `boolean NOT NULL DEFAULT false`; 0 rows flagged; row count,
+  live count and fingerprint all unchanged; the trigger exists and its definition carries
+  `BEFORE UPDATE OF is_activity_track` + `FOR EACH ROW`; then the guard is EXERCISED in rolled-back
+  sub-blocks — a NEGATIVE probe on a track that has lessons must raise `check_violation` AND report
+  `PG_EXCEPTION_HINT = 'activity_track_has_lessons'`, and a POSITIVE probe on a track with none
+  must succeed and is then undone by a sentinel `RAISE EXCEPTION 'probe_142_rollback'`. VERIFY
+  re-proves 0 rows flagged afterwards, so neither probe leaves anything behind.
+  **Rehearsal (COMMIT→ROLLBACK, financial, 2026-12-04, `-X -v ON_ERROR_STOP=1`):** psql exit 0 —
+  `142 PRE-CHECK ok: domain=financial; 7 existing track(s) fingerprinted, none flagged yet` →
+  `ALTER TABLE` / `CREATE FUNCTION` / `REVOKE` / `GRANT` / `CREATE TRIGGER` / `COMMENT` ×2 →
+  `142 VERIFY ok: tracks.is_activity_track is boolean NOT NULL DEFAULT false, 0 rows flagged;
+  7 existing track(s) unchanged (same count, same live count, same fingerprint);
+  tracks_activity_flag_guard_trg is BEFORE UPDATE OF is_activity_track FOR EACH ROW; guard
+  exercised: refused-with-lessons + allowed-when-empty; nothing left behind` → `ROLLBACK`.
+  **CODE DEPENDENCY — one-way only.** The code shipping with it tolerates the column being absent
+  on a deployment that has not applied yet: every read goes through an untyped client (three
+  "142 bridge" sites), a missing column simply reads as undefined, and `isActivityTrack()` treats
+  anything but `true` as an ordinary lesson track. The reverse is also safe — the column with no
+  code is just an unread boolean.
+  **TYPES.** `npm run gen:types` generates from MOOSII, so it runs only after the MOOSII apply; the
+  three "142 bridge" casts come out in the same pass.
+  **UNDO:** `DROP TRIGGER tracks_activity_flag_guard_trg ON public.tracks;`
+  `DROP FUNCTION public.tracks_activity_flag_guard();`
+  `ALTER TABLE public.tracks DROP COLUMN is_activity_track;`. Nothing else is written, so the undo
+  is complete (any `lessons.kind` already stamped on a flagged track is data, not schema, and
+  survives deliberately).
 - **onward/000a — make onward's `public` privileges exactly Moosii's** — **APPLIED onward
   (2026-12-04). Ran BEFORE 000.** The restore left onward with 1,540 grants Moosii does not have (all to
   anon/authenticated: 217 table, 1,253 column, 70 function — 26 SECURITY DEFINER functions such as

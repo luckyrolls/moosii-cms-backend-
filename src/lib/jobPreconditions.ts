@@ -89,6 +89,36 @@ export async function tagTrackRefs(
   return out;
 }
 
+/** A track's activity flag and name (A1, migration 142). 142 bridge: read through an untyped
+ *  client until gen:types knows tracks.is_activity_track. */
+export type ActivityTrackRef = { id: string; track_name: string | null; is_activity_track: boolean };
+
+export async function activityTrackRef(trackId: string): Promise<ActivityTrackRef | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any)
+    .from("tracks").select("id, track_name, is_activity_track").eq("id", trackId).maybeSingle();
+  if (error) throw new Error(`Failed to load track ${trackId}: ${error.message}`);
+  if (!data) return null;
+  return {
+    id: data.id as string,
+    track_name: (data.track_name as string | null) ?? null,
+    is_activity_track: data.is_activity_track === true,
+  };
+}
+
+/** `lessons.kind` for the lesson that owns this segment, or null when either row is missing. */
+export async function segmentLessonKind(segId: string): Promise<"lesson" | "activity" | null> {
+  const { data: seg, error: sErr } = await supabase
+    .from("segments").select("lesson_id").eq("id", segId).maybeSingle();
+  if (sErr) throw new Error(`Failed to load segment ${segId}: ${sErr.message}`);
+  if (!seg?.lesson_id) return null;
+  const { data: lesson, error: lErr } = await supabase
+    .from("lessons").select("kind").eq("id", seg.lesson_id).maybeSingle();
+  if (lErr) throw new Error(`Failed to load the lesson for segment ${segId}: ${lErr.message}`);
+  if (!lesson) return null;
+  return lesson.kind === "activity" ? "activity" : "lesson";
+}
+
 /** Which of these ids are real rows in `table` — for naming the ones that are NOT. */
 export async function existingIds(table: "tags" | "milestones", ids: string[]): Promise<Set<string>> {
   const wanted = [...new Set(ids.filter(Boolean))];
@@ -108,6 +138,10 @@ export type PreconditionDeps = {
   /** The queued/running `track_pipeline` job on this track, or null. Migration 141's index is
    *  what actually prevents a second one; this is how the refusal names it. */
   activePipelineJob: (trackId: string) => Promise<ActivePipelineJob | null>;
+  /** A1/A2: the track's activity flag, for the coverage-audit refusal. */
+  activityTrackRef: (trackId: string) => Promise<ActivityTrackRef | null>;
+  /** A4: the kind of the lesson owning a segment, for the quiz refusals. */
+  segmentLessonKind: (segId: string) => Promise<"lesson" | "activity" | null>;
 };
 const realDeps: PreconditionDeps = {
   approvedImageCardIds,
@@ -115,6 +149,8 @@ const realDeps: PreconditionDeps = {
   tagTrackRefs,
   existingIds,
   activePipelineJob: (trackId) => findActivePipelineJob(supabase, trackId),
+  activityTrackRef,
+  segmentLessonKind,
 };
 
 /** `archived_at IS NOT NULL` with the REASON, because the two kinds need different advice:
@@ -159,6 +195,57 @@ export async function checkJobPrecondition(
         // separately by the Precondition type; everything else in `error` IS the detail set.
         const { code, message, ...details } = pipelineInProgressError(trackId, active).error;
         return { ok: false, status: 409, code, message, details };
+      }
+    }
+  }
+
+  // --- coverage audit: not on an activity track (A2, 2026-12-04) ----------------------
+  // The audit is a COVERAGE engine: it maps which subtopics a track covers and proposes the
+  // lesson stubs that fill the gaps (docs/FINDINGS-activity-tracks.md §3). A set of activities is
+  // not a coverage problem — "a short walk after lunch" and "ten minutes of stretching" are not
+  // distinct subtopics — and the audit prompt would suppress the second as a duplicate. Refused
+  // outright for now rather than answered badly. Checked here so the CMS gets a 400 it can show
+  // instead of a 202 and a job that fails on poll.
+  if (type === "coverage_audit") {
+    const trackId = typeof input.track_id === "string" ? input.track_id : null;
+    if (trackId) {
+      const t = await deps.activityTrackRef(trackId);
+      if (t?.is_activity_track) {
+        return {
+          ok: false,
+          status: 400,
+          code: "activity_track_not_auditable",
+          message:
+            `Track "${t.track_name ?? t.id}" is an ` +
+            `activity track, and the coverage audit only reads lesson coverage. Generate its ` +
+            `activities with generate_lessons (which uses the activity_set prompt), or audit a ` +
+            `lesson track instead.`,
+        };
+      }
+    }
+  }
+
+  // --- quizzes are for lessons only (A4, structural) ----------------------------------
+  // The track batch already skips an activity's quiz with reason "activity"
+  // (quizSkipReason, src/lib/approvalSafety.ts). These are the two entry points that bypass the
+  // planner entirely, so without this an activity could still be given a quiz — and an approved
+  // question is what makes lessons.with_quiz true (migration 063, invariant 10).
+  if (type === "generate_quiz" || (type === "regen_segment_content" && input.generate_quiz === true)) {
+    const segId = typeof input.seg_id === "string" ? input.seg_id : null;
+    if (segId) {
+      const kind = await deps.segmentLessonKind(segId);
+      if (kind === "activity") {
+        return {
+          ok: false,
+          status: 400,
+          code: "activity_has_no_quiz",
+          message:
+            `Segment ${segId} belongs to an ACTIVITY, and an activity never gets a quiz — it is ` +
+            `something the reader does, so there is nothing to test. ` +
+            (type === "generate_quiz"
+              ? `Nothing to generate here.`
+              : `Re-send without generate_quiz to regenerate the content alone.`),
+        };
       }
     }
   }

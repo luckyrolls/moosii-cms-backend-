@@ -82,6 +82,12 @@ export type LessonStubRow = {
   band_rationale?: string | null;
   safety_sensitive?: boolean;
   created_by?: string;
+  /** 'activity' ONLY for a track whose `is_activity_track` is true (decision A1, migration 142).
+   *  The TRACK decides it; no model and no caller-supplied field ever does, and the stub output
+   *  schemas have no kind field. Absent → the RPC coalesces to 'lesson' (migration 107), so every
+   *  caller that does not set it behaves exactly as before. `with_quiz` is still NOT settable
+   *  here (invariant 10) — an activity simply never gets a quiz planned (quizSkipReason). */
+  kind?: "lesson" | "activity";
 };
 
 export type LessonStubResult = {

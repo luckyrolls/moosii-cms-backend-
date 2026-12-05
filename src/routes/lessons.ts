@@ -3,6 +3,7 @@ import { supabase } from "../supabase";
 import { createAndStartJob, enqueueRebuildAllIfIdle } from "../jobs/runner";
 import { describeRebuild } from "../jobs/rebuildTrigger";
 import { apiError } from "../lib/errors";
+import { lessonKindForTrack } from "../lib/activityTracks";
 import {
   createLessonStubs,
   resolveTopicId,
@@ -319,6 +320,18 @@ router.post("/coverage-accept", async (req: Request, res: Response): Promise<voi
   if (topicsErr || !topics) { apiError(res, 500, "db_error", topicsErr?.message ?? "failed to load topics"); return; }
   const index = topicIndex(topics as TopicRef[]);
 
+  // A1: the one-row track lookup this route did not have. The TRACK decides lessons.kind, so an
+  // accept onto an activity track must stamp 'activity' — otherwise one track would hold both
+  // kinds, which is exactly what the decision forbids. 142 bridge: read through the untyped `db`
+  // alias until gen:types knows tracks.is_activity_track.
+  const { data: track, error: trackErr } = await db
+    .from("tracks").select("id, is_activity_track").eq("id", track_id).maybeSingle();
+  if (trackErr) { apiError(res, 500, "db_error", trackErr.message); return; }
+  if (!track) { apiError(res, 404, "track_not_found", `Track ${track_id} does not exist.`); return; }
+  const lessonKind = lessonKindForTrack(
+    (track as { is_activity_track?: boolean | null }).is_activity_track
+  );
+
   const unresolved: string[] = [];
   const rows = proposals.map((p) => {
     const topic_id = resolveTopicId(p.topic, index);
@@ -336,6 +349,7 @@ router.post("/coverage-accept", async (req: Request, res: Response): Promise<voi
       // dropped → RPC coalesces false. band_rationale undefined → dropped → NULL.
       safety_sensitive: p.safety_sensitive,
       band_rationale: p.band_rationale,
+      kind: lessonKind,
       ...(p.curator_note ? { curator_note: p.curator_note } : {}),
       ...(p.internal_name ? { internal_name: p.internal_name } : {}),
       ...(req.user?.id && { created_by: req.user.id }),

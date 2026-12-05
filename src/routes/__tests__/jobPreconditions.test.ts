@@ -515,3 +515,95 @@ test("type: 'scored' and a missing type both take the scored branch", async () =
   assert.equal(ck.ok, false);
   if (!ck.ok) assert.equal(ck.code, "empty_action_targets");
 });
+
+// --- A1/A2/A4 (2026-12-04): activity tracks --------------------------------------------
+// Two refusals that need a DB read, so the deps are injected and the decisions are exact.
+const ATRACK = "eeeeeeee-1111-4111-8111-111111111111";
+const ASEG = "ffffffff-1111-4111-8111-111111111111";
+
+const activityDeps = (opts: {
+  track?: { is_activity_track: boolean; track_name?: string | null } | null;
+  segKind?: "lesson" | "activity" | null;
+  onRead?: (what: string) => void;
+}): PreconditionDeps => ({
+  approvedImageCardIds: async () => [],
+  trackGroupRefs: async () => new Map(),
+  tagTrackRefs: async () => [],
+  existingIds: async () => new Set(),
+  activePipelineJob: async () => null,
+  activityTrackRef: async (id) => {
+    opts.onRead?.("track");
+    if (!opts.track) return null;
+    return { id, track_name: opts.track.track_name ?? "Weekly Actions", is_activity_track: opts.track.is_activity_track };
+  },
+  segmentLessonKind: async () => {
+    opts.onRead?.("segment");
+    return opts.segKind ?? null;
+  },
+});
+
+test("coverage_audit on an ACTIVITY track is a 400 that names the track and says what to do", async () => {
+  const pre = await checkJobPrecondition(
+    "coverage_audit",
+    { track_id: ATRACK },
+    activityDeps({ track: { is_activity_track: true, track_name: "Weekly Actions" } })
+  );
+  assert.equal(pre.ok, false);
+  if (pre.ok) return;
+  assert.equal(pre.status, 400);
+  assert.equal(pre.code, "activity_track_not_auditable");
+  assert.match(pre.message, /"Weekly Actions"/);
+  assert.match(pre.message, /generate_lessons/);
+  assert.match(pre.message, /activity_set/);
+});
+
+test("coverage_audit on a LESSON track still passes, and on a missing track is not our error", async () => {
+  for (const track of [{ is_activity_track: false }, null]) {
+    const pre = await checkJobPrecondition("coverage_audit", { track_id: ATRACK }, activityDeps({ track }));
+    assert.equal(pre.ok, true);
+  }
+});
+
+test("coverage_audit with no track_id reads no database (the handler validates input)", async () => {
+  let read = false;
+  const pre = await checkJobPrecondition("coverage_audit", {}, activityDeps({ onRead: () => { read = true; } }));
+  assert.equal(pre.ok, true);
+  assert.equal(read, false);
+});
+
+test("A4: generate_quiz on an activity segment is a 400, not a job that writes a quiz", async () => {
+  const pre = await checkJobPrecondition("generate_quiz", { seg_id: ASEG }, activityDeps({ segKind: "activity" }));
+  assert.equal(pre.ok, false);
+  if (pre.ok) return;
+  assert.equal(pre.status, 400);
+  assert.equal(pre.code, "activity_has_no_quiz");
+  assert.match(pre.message, /nothing to test/i);
+});
+
+test("A4: regen_segment_content is refused only when it ALSO asks for a quiz", async () => {
+  const withQuiz = await checkJobPrecondition(
+    "regen_segment_content",
+    { seg_id: ASEG, generate_quiz: true },
+    activityDeps({ segKind: "activity" })
+  );
+  assert.equal(withQuiz.ok, false);
+  if (!withQuiz.ok) {
+    assert.equal(withQuiz.code, "activity_has_no_quiz");
+    assert.match(withQuiz.message, /without generate_quiz/);
+  }
+
+  // Content-only regeneration of an activity is legitimate and must NOT be refused.
+  const contentOnly = await checkJobPrecondition(
+    "regen_segment_content",
+    { seg_id: ASEG },
+    activityDeps({ segKind: "activity" })
+  );
+  assert.equal(contentOnly.ok, true);
+});
+
+test("A4: a quiz on an ordinary lesson is untouched", async () => {
+  for (const kind of ["lesson", null] as const) {
+    const pre = await checkJobPrecondition("generate_quiz", { seg_id: ASEG }, activityDeps({ segKind: kind }));
+    assert.equal(pre.ok, true, `kind ${String(kind)} must pass`);
+  }
+});

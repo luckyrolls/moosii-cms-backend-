@@ -6,6 +6,14 @@ import { logAiCall, formatLlmPrompt } from "../../lib/aiLog";
 import { loadPromptBanInstruction } from "../../lib/voiceLint";
 import type { Job } from "../registry";
 import { describeDbError } from "../../lib/dbError";
+import {
+  ACTIVITY_PROMPT_TYPE,
+  lessonKindForTrack,
+  missingActivityPromptMessage,
+  stubPromptTypeFor,
+  type LessonKind,
+  type StubPromptType,
+} from "../../lib/activityTracks";
 
 // Untyped alias for prompts + RPC (database.types.ts predates 0001/0004/010/011),
 // matching generateQuiz.ts.
@@ -46,18 +54,25 @@ type GeneratedLesson = {
 
 const normalizeTopic = (s: string): string => s.trim().toLowerCase();
 
-async function loadLessonPromptRow(): Promise<LessonPromptRow> {
+async function loadLessonPromptRow(promptType: StubPromptType): Promise<LessonPromptRow> {
   const { data, error } = await db
     .from("prompts")
     .select("id, system_message, output_schema, model, temperature, max_tokens")
-    .eq("prompt_type", "lesson")
+    .eq("prompt_type", promptType)
     .eq("is_active", true)
     .single();
-  if (error || !data) throw new Error(`No active lesson prompt row found: ${describeDbError(error)}`);
+  // A1/A2: a domain that has not seeded its activity prompt yet must fail with THAT sentence, not
+  // a generic "no prompt row" — seeding activity_set is a separate per-domain step on purpose.
+  if (error || !data) {
+    if (promptType === ACTIVITY_PROMPT_TYPE) {
+      throw new Error(missingActivityPromptMessage(describeDbError(error)));
+    }
+    throw new Error(`No active lesson prompt row found: ${describeDbError(error)}`);
+  }
   const row = data as LessonPromptRow;
-  if (!row.system_message) throw new Error("Lesson prompt row has no system_message");
-  if (!row.output_schema)  throw new Error("Lesson prompt row has no output_schema");
-  if (!row.model)          throw new Error("Lesson prompt row has no model");
+  if (!row.system_message) throw new Error(`${promptType} prompt row has no system_message`);
+  if (!row.output_schema)  throw new Error(`${promptType} prompt row has no output_schema`);
+  if (!row.model)          throw new Error(`${promptType} prompt row has no model`);
   return row;
 }
 
@@ -118,9 +133,12 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
     throw new Error("input.max_lessons is required and must be >= 1");
 
   // Step 1 — track (name + description for the TRACK section)
-  const { data: track, error: trackErr } = await supabase
+  // 142 bridge: tracks.is_activity_track lands with migration 142, so this one read goes through
+  // the untyped `db` alias. After the Moosii apply + npm run gen:types, switch it back to
+  // `supabase` and drop the cast at the read below.
+  const { data: track, error: trackErr } = await db
     .from("tracks")
-    .select("track_name, description")
+    .select("track_name, description, is_activity_track")
     .eq("id", track_id)
     .single();
   if (trackErr || !track) throw new Error(`Track not found: ${track_id} (${describeDbError(trackErr)})`);
@@ -151,8 +169,12 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
   }));
   const usedPriorities = (existing ?? []).map((l) => l.priority).filter(Boolean) as number[];
 
-  // Step 4 — prompt row + messages
-  const promptRow = await loadLessonPromptRow();
+  // Step 4 — prompt row + messages. An activity track reads its OWN prompt_type (A2).
+  // 142 bridge: drop the cast once gen:types knows tracks.is_activity_track.
+  const activityFlag = (track as { is_activity_track?: boolean | null }).is_activity_track;
+  const promptType = stubPromptTypeFor(activityFlag);
+  const lessonKind: LessonKind = lessonKindForTrack(activityFlag);
+  const promptRow = await loadLessonPromptRow(promptType);
   const systemMessage = promptRow.system_message;
   const userMessage = buildUserMessage({
     trackName: track.track_name ?? "",
@@ -250,6 +272,10 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
     topic_id,
     band_rationale:   c.band_rationale,
     safety_sensitive: c.safety_sensitive,
+    // A1: the TRACK decides the kind, never the model — the stub schema has no kind field and
+    // must not get one. create_lessons_with_segments has taken `kind` since migration 107 and
+    // coalesces an absent one to 'lesson', so this is additive for every existing caller.
+    kind:             lessonKind,
     ...(c.internal_name?.trim() && { internal_name: c.internal_name.trim() }),
     ...(created_by && { created_by }),
   }));
@@ -290,6 +316,9 @@ export async function generateLessonsHandler(job: Job): Promise<unknown> {
       };
     }),
     author_instructions_used: usedAuthorInstructions,
+    // A1/A2 provenance: which prompt wrote these stubs and what kind they were stamped.
+    prompt_type:       promptType,
+    kind:              lessonKind,
     model: result.model,
   };
 }

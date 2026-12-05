@@ -25,7 +25,14 @@ export type ImportLesson = {
   curator_note?: string | null;
 };
 
-export type ImportTrackRef = { id: string } | { name: string };
+/** `{ name }` CREATES the track, `{ id }` adds to an existing one. `is_activity_track` (A1,
+ *  migration 142) is only meaningful on the creating form: everything imported onto the new track
+ *  is stamped lessons.kind = 'activity'. On the `{ id }` form it is REFUSED rather than ignored —
+ *  the flag is immutable once a track has lessons (tracks_activity_flag_guard), so accepting it
+ *  there could only ever mislead. */
+export type ImportTrackRef =
+  | { id: string }
+  | { name: string; is_activity_track?: boolean };
 
 export type ImportPayload = {
   dry_run?: boolean;
@@ -147,6 +154,25 @@ export function validateImportPayload(payload: ImportPayload): ImportValidationE
     errors.push({ row: null, field: "track", message: "track must be { id } (add to an existing track) or { name } (create one)" });
   } else if (hasId && hasName) {
     errors.push({ row: null, field: "track", message: "track takes { id } OR { name }, not both — one creates, the other adds" });
+  }
+
+  // A1: is_activity_track is a CREATE-time property and a boolean.
+  const flag = (payload.track as { is_activity_track?: unknown } | undefined)?.is_activity_track;
+  if (flag !== undefined) {
+    if (typeof flag !== "boolean") {
+      errors.push({
+        row: null, field: "track.is_activity_track",
+        message: "track.is_activity_track must be true or false",
+      });
+    } else if (hasId) {
+      errors.push({
+        row: null, field: "track.is_activity_track",
+        message:
+          "track.is_activity_track only applies to a track this import CREATES ({ name }). An " +
+          "existing track's flag cannot change once it has lessons, so it is refused here rather " +
+          "than silently ignored.",
+      });
+    }
   }
 
   if (typeof payload.topic_name !== "string" || payload.topic_name.trim() === "") {

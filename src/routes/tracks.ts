@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { supabase } from "../supabase";
 import { createAndStartJob } from "../jobs/runner";
 import { apiError } from "../lib/errors";
+import { lessonKindForTrack } from "../lib/activityTracks";
 import {
   validateImportPayload,
   planImport,
@@ -102,6 +103,10 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   const wantsNewTrack = !("id" in payload.track);
   const trackName = wantsNewTrack ? (payload.track as { name: string }).name.trim() : null;
   const trackId = wantsNewTrack ? null : (payload.track as { id: string }).id;
+  // A1 (migration 142): only meaningful when this import CREATES the track; the validator above
+  // refuses it on the { id } form. An existing track's own flag is read from the row.
+  const wantsActivityTrack =
+    wantsNewTrack && (payload.track as { is_activity_track?: boolean }).is_activity_track === true;
 
   // 2. The topic, resolved before anything else is touched.
   const { data: topics, error: topicsErr } = await supabase.from("topics").select("id, name");
@@ -152,12 +157,17 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   // Scoped to 'mem' ON PURPOSE. The archived LEGACY tracks of the same names
   // ("Gross Motor | Typical Dev" and friends) stay untouched, and a name existing there is not
   // a conflict — under migration 128 each group has its own tracks.
-  let track: { id: string; track_name: string | null; test_group: string; archived_at: string | null; mode_archived: boolean };
+  // 142 bridge: is_activity_track is read through the untyped `db` alias until gen:types knows it.
+  let track: {
+    id: string; track_name: string | null; test_group: string;
+    archived_at: string | null; mode_archived: boolean;
+    is_activity_track?: boolean | null;
+  };
 
   if (trackId) {
     const { data, error } = await db
       .from("tracks")
-      .select("id, track_name, test_group, archived_at, mode_archived")
+      .select("id, track_name, test_group, archived_at, mode_archived, is_activity_track")
       .eq("id", trackId)
       .maybeSingle();
     if (error) { apiError(res, 500, "db_error", error.message); return; }
@@ -438,9 +448,11 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
       .insert({
         track_name: trackName,
         test_group: targetGroup,
+        // A1: set at CREATION only — the 142 guard makes it immutable from the first lesson on.
+        ...(wantsActivityTrack && { is_activity_track: true }),
         ...(req.user?.id && { created_by: req.user.id }),
       })
-      .select("id, track_name, test_group, archived_at, mode_archived")
+      .select("id, track_name, test_group, archived_at, mode_archived, is_activity_track")
       .single();
     // THE DOUBLE-CLICK RACE. The clash check above ran in its own statement, so two imports can
     // both pass it and both insert. 141's tracks_name_group_active_uq makes the second insert
@@ -483,6 +495,8 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
   }
 
   // 8. The lessons, through the SHARED atomic path — one transaction, insert-or-select.
+  // A1: the TRACK decides the kind — the created track's requested flag, or the existing row's.
+  const lessonKind = lessonKindForTrack(track.is_activity_track);
   const rows: LessonStubRow[] = plan.create.map((r) => ({
     track_id: resolvedTrackId!,   // ALWAYS explicit: the column's default is a real wrong track
     lesson_name: r.lesson_name,
@@ -492,6 +506,7 @@ router.post("/import", async (req: Request, res: Response): Promise<void> => {
     priority: r.priority,
     topic_id,
     internal_name: r.internal_name,
+    kind: lessonKind,
     ...(r.curator_note && { curator_note: r.curator_note }),
     ...(req.user?.id && { created_by: req.user.id }),
   }));
