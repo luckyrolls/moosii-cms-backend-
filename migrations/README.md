@@ -50,7 +50,8 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
-onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04)**. The project is
+onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04)**, with **onward/004
+(the `activity_set` prompt row) committed as DRAFT and APPLIED NOWHERE**. The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
 (`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, the Render keys are
 set (stand-up step 20 DONE 2026-12-04 — `OPENAI_API_KEY`, `GEMINI_API_KEY`,
@@ -2178,6 +2179,67 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   0 rows with a carriage return, 0 off-default weights, 0 archived, 0 mode_archived. The one tie
   predicted by flag 5 is visible: `Preparing for a checkup` and `After the Bell: What Now?` both
   sit at priority 100 / order 2.
+
+- **onward/004 — the `activity_set` prompt row** — **DRAFT (pending apply) · rehearsed on onward
+  2026-12-04.** *** ONWARD ONLY ***. ADDITIVE: ONE `INSERT` into `public.prompts`. No DDL, no
+  UPDATE, no DELETE, and it flags no track.
+  **WHY.** 142 gave `tracks` the `is_activity_track` flag and decision A2 routes
+  `generate_lessons` on a flagged track to `prompt_type = 'activity_set'` — but 142 deliberately
+  seeded no prompt rows, because that is one file per domain. This is onward's. Until it is
+  applied, flagging an onward track makes generation fail with the intended sentence, "no
+  activity_set prompt for this domain …" (`src/lib/activityTracks.ts`).
+  **ONE ROW, STRUCTURALLY.** `prompts_one_active_per_type` (partial unique on `prompt_type` WHERE
+  `is_active AND prompt_type <> 'segment'`) already makes a second active row impossible, which is
+  what the loader needs — it reads `.eq(prompt_type).eq(is_active,true).single()`.
+  **THE SCHEMA IS COPIED, NOT RETYPED.** The statement is an `INSERT … SELECT` from the live
+  active `lesson` row, so `output_schema` is byte-identical by construction. PRE-CHECK asserts the
+  SOURCE row's md5 is `59a008aea88e96e03e9d6e22114d9332` (the hash onward/002 already guards —
+  financial's null-age variant, D5); VERIFY asserts the NEW row's md5 equals BOTH that constant AND
+  the live lesson row's, so the two cannot drift and the constant cannot go stale unnoticed. The
+  schema keeps its internal name `lesson_stubs` and its `lesson_name` / `min_child_age` fields on
+  purpose — byte-identical means byte-identical, one handler code path parses both, and the
+  system_message tells the model those historical names carry activities here.
+  **MODEL SETTINGS COPIED TOO**, in the same SELECT: `model`, `temperature`, `max_tokens`,
+  `question_count`, `scope`, `tone` and all four block ids. On onward that is gpt-4o / 0.7 / 3000 /
+  1 with scope, tone and every block id NULL. `default` false, `is_active` true.
+  **THE SYSTEM MESSAGE** (9,374 chars, written for this file from Mark's brief) keeps the lesson
+  row's MECHANICAL instructions so the stubs stay valid for the shared schema and for
+  `createLessonStubs` — clinical preamble, NO DEVELOPMENTAL WINDOW, TOPIC, PRIORITY banding,
+  SAFETY_SENSITIVE, the two-names rule, OUTPUT. What it replaces is the curriculum reasoning:
+  activities are things the reader DOES, small enough for a low-energy day, offered as an
+  INVITATION with no target/streak/homework; **the anti-redundancy rule is INVERTED on purpose**
+  (the lesson prompt rejects an overlapping TOPIC, this one allows two activities about the same
+  thing and rejects the same ACTION twice — variety of KIND is the bar); movement is gentle,
+  self-paced everyday activity only, with no distance, duration, step count, intensity, pace,
+  heart rate, reps/sets or progression, and every movement item tells the reader to check with
+  their care team AND is `safety_sensitive`; strength training, neuropathy and lymphedema are never
+  proposed, and AUTHOR INSTRUCTIONS explicitly cannot lift that or the movement boundary (the one
+  capped author override); no medical, medication, supplement or diet-target advice; no battle
+  language; never the word "survivor".
+  **PRE-CHECK:** `domain = 'onward'`; ZERO `activity_set` rows (active or not); exactly one active
+  `lesson` row; its `output_schema` md5 as above; fingerprints the 7 existing `prompts` rows.
+  **VERIFY (3a–3h):** exactly 1 active non-default `activity_set` row; `prompts` up by exactly 1
+  and the eight active types are the expected set; the schema hash matches the constant AND the
+  lesson row AND is still the null-age variant; every copied model setting equals the lesson row's
+  (`IS NOT DISTINCT FROM`, so NULLs compare equal) and the model is `gpt-%`; **the 7 pre-existing
+  rows are unchanged** (same fingerprint — this file may only INSERT); no carriage return in the
+  seeded text (the 002/003 CRLF trap; the file is pinned `text eol=lf` in `.gitattributes`); the
+  onward/002 banned-word list finds nothing (the schema's own `min_child_age` field names are not
+  matched — `\y` does not break on an underscore); and seven guardrail phrases must still be
+  present by name (`strength training`, `neuropathy`, `lymphedema`, `care team`, `survivor`,
+  `battle language`, `invitation`), which catches an edit that reworded one away.
+  **Rehearsal (COMMIT→ROLLBACK, onward, 2026-12-04, `-X -v ON_ERROR_STOP=1`):** psql exit 0 —
+  `onward 004 PRE-CHECK ok: domain=onward; no activity_set row yet; the active lesson row carries
+  the expected output_schema (md5 59a008aea88e96e03e9d6e22114d9332); 7 existing prompts row(s)
+  fingerprinted` → `INSERT 0 1` → `onward 004 VERIFY ok: 1 active activity_set row (non-default,
+  9374 chars), output_schema byte-identical to the lesson row (md5 59a008…, null-age variant),
+  model/temperature/max_tokens/question_count and all four block ids copied from it; 8 active
+  prompt_types; the 7 pre-existing rows unchanged (same fingerprint); no carriage return, no banned
+  word, all 7 guardrail phrases present` → `ROLLBACK`. A read-only re-check after it proved nothing
+  was written (7 prompts rows, 0 `activity_set`).
+  **NO TYPES REGEN** — no column or table change.
+  **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
+  else is written.
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
