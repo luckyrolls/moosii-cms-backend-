@@ -516,14 +516,16 @@ test("type: 'scored' and a missing type both take the scored branch", async () =
   if (!ck.ok) assert.equal(ck.code, "empty_action_targets");
 });
 
-// --- A1/A2/A4 (2026-12-04): activity tracks --------------------------------------------
-// Two refusals that need a DB read, so the deps are injected and the decisions are exact.
+// --- A1/A2/A4 (2026-12-04; A2 revised 2026-12-05): activity tracks ---------------------
+// Refusals that need a DB read, so the deps are injected and the decisions are exact.
 const ATRACK = "eeeeeeee-1111-4111-8111-111111111111";
 const ASEG = "ffffffff-1111-4111-8111-111111111111";
 
 const activityDeps = (opts: {
   track?: { is_activity_track: boolean; track_name?: string | null } | null;
   segKind?: "lesson" | "activity" | null;
+  /** Has this deployment seeded the activity_set prompt row? Default YES — the normal case. */
+  activitySetSeeded?: boolean;
   onRead?: (what: string) => void;
 }): PreconditionDeps => ({
   approvedImageCardIds: async () => [],
@@ -536,31 +538,58 @@ const activityDeps = (opts: {
     if (!opts.track) return null;
     return { id, track_name: opts.track.track_name ?? "Weekly Actions", is_activity_track: opts.track.is_activity_track };
   },
+  hasActivePrompt: async (promptType) => {
+    opts.onRead?.(`prompt:${promptType}`);
+    return opts.activitySetSeeded ?? true;
+  },
   segmentLessonKind: async () => {
     opts.onRead?.("segment");
     return opts.segKind ?? null;
   },
 });
 
-test("coverage_audit on an ACTIVITY track is a 400 that names the track and says what to do", async () => {
+// A2 REVERSED (2026-12-05). The audit is the CMS's only generate door, so refusing it left an
+// activity track with no generation path at all. It now RUNS and reads activity_set. The old
+// `activity_track_not_auditable` is gone — this test exists to keep it gone.
+test("coverage_audit on an ACTIVITY track now PASSES (it reads activity_set, it is not refused)", async () => {
   const pre = await checkJobPrecondition(
     "coverage_audit",
     { track_id: ATRACK },
     activityDeps({ track: { is_activity_track: true, track_name: "Weekly Actions" } })
   );
+  assert.equal(pre.ok, true, "an activity track must no longer be refused by the coverage audit");
+});
+
+test("coverage_audit on an activity track IS refused when the domain never seeded activity_set", async () => {
+  const pre = await checkJobPrecondition(
+    "coverage_audit",
+    { track_id: ATRACK },
+    activityDeps({
+      track: { is_activity_track: true, track_name: "Weekly Actions" },
+      activitySetSeeded: false,
+    })
+  );
   assert.equal(pre.ok, false);
   if (pre.ok) return;
   assert.equal(pre.status, 400);
-  assert.equal(pre.code, "activity_track_not_auditable");
+  assert.equal(pre.code, "activity_set_prompt_missing");
   assert.match(pre.message, /"Weekly Actions"/);
-  assert.match(pre.message, /generate_lessons/);
-  assert.match(pre.message, /activity_set/);
+  // The SAME sentence generate_lessons gives, because the fix is the same.
+  assert.match(pre.message, /no activity_set prompt for this domain/);
+  assert.match(pre.message, /Seed one for this deployment, or clear tracks\.is_activity_track/);
 });
 
-test("coverage_audit on a LESSON track still passes, and on a missing track is not our error", async () => {
+test("coverage_audit on a LESSON track passes WITHOUT looking the prompt up at all", async () => {
   for (const track of [{ is_activity_track: false }, null]) {
-    const pre = await checkJobPrecondition("coverage_audit", { track_id: ATRACK }, activityDeps({ track }));
+    const reads: string[] = [];
+    const pre = await checkJobPrecondition(
+      "coverage_audit",
+      { track_id: ATRACK },
+      // activity_set deliberately NOT seeded: a lesson track must not care.
+      activityDeps({ track, activitySetSeeded: false, onRead: (w) => reads.push(w) })
+    );
     assert.equal(pre.ok, true);
+    assert.ok(!reads.some((r) => r.startsWith("prompt:")), `prompt looked up for ${JSON.stringify(track)}`);
   }
 });
 

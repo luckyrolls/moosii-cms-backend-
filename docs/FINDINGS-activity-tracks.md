@@ -12,6 +12,22 @@ This supersedes nothing in [FINDINGS-activities.md](../FINDINGS-activities.md) (
 report chose `lessons.kind` and proved the MLP is untouched; migration 107 delivered it. What
 changes is only *where the kind comes from*: a track flag instead of per-lesson authoring.
 
+> **STATUS 2026-12-05 — BUILT, with one decision REVERSED.** Migration 142 applied the flag and
+> its guard on all three projects; `migrations/onward/004` seeded onward's `activity_set` prompt
+> row. **A2 is reversed:** this report recommended, and the first build shipped, a coverage audit
+> that REFUSED an activity track (`400 activity_track_not_auditable`) on the grounds in §3 — that
+> an activity set is not a coverage problem. That was wrong on one practical point the report did
+> not weigh: **the coverage audit is the CMS's only generate door**, so refusing it left an
+> activity track with no generation path at all. The audit now RUNS on an activity track and reads
+> `activity_set` (the same row `generate_lessons` uses), with the two gap-fill headers rewritten so
+> the runtime message does not fight the prompt's inverted anti-redundancy rule; proposals are
+> accepted through the unchanged `POST /lessons/coverage-accept`, which already stamps
+> `kind='activity'`. `activity_track_not_auditable` NO LONGER EXISTS. The only refusal left is
+> `400 activity_set_prompt_missing`, for a deployment that flagged a track but never seeded the
+> prompt. **§3's analysis still stands and is the reason `activity_set` exists** — it is why the
+> audit cannot simply reuse the `coverage_audit` prompt on a flagged track. Canonical behaviour:
+> `docs/api-contract.md` §2m.
+
 ## TL;DR
 
 - **Schema: one boolean.** `tracks.is_activity_track boolean NOT NULL DEFAULT false`. Purely

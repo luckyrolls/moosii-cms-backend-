@@ -43,3 +43,72 @@ export function missingActivityPromptMessage(detail?: string): string {
     `deployment, or clear tracks.is_activity_track.` + (detail ? ` (${detail})` : "")
   );
 }
+
+// ---------------------------------------------------------------------------------------------
+// THE COVERAGE AUDIT ON AN ACTIVITY TRACK (A2 REVERSED, Mark 2026-12-05)
+//
+// A2 originally had the audit REFUSE an activity track. That left activity tracks with no
+// generation path at all, because the coverage audit is the CMS's only generate door — the CMS
+// does not call `generate_lessons` directly. So the audit now runs on an activity track, reading
+// `activity_set` instead of `coverage_audit`, for BOTH shapes of the job: generate-on-empty (no
+// existing items) and the gap audit (some already there). Proposals are accepted through the
+// unchanged `POST /lessons/coverage-accept`, which already stamps `kind` from the track (A1).
+//
+// The two prompt rows return DIFFERENT shapes, and the response the CMS reads must not change:
+//   coverage_audit → { coverage_read, proposals[] }  (a proposal = a stub + `fills_gap`)
+//   activity_set   → { classes[] }                   (a stub, no `fills_gap`)
+// The two helpers below are that translation. They are pure so the mapping is unit-tested rather
+// than inferred from a live model run.
+// ---------------------------------------------------------------------------------------------
+
+/** One stub as the shared output schema defines it (`lesson_stubs`, which `activity_set` reuses
+ *  byte-identically). Only the fields the translation touches are named; everything else on the
+ *  object is carried through untouched. */
+export type ActivityStub = Record<string, unknown> & { coverage_rationale?: unknown };
+
+/** `activity_set`'s `classes[]` → the audit's `proposals[]`.
+ *
+ *  Every field passes through VERBATIM — the two schemas are the same stub, so `lesson_name`,
+ *  `description`, `topic`, `priority`, `min_child_age`, `max_child_age`, `internal_name`,
+ *  `band_rationale`, `safety_sensitive` and `coverage_rationale` all land exactly as the model
+ *  wrote them, and `POST /lessons/coverage-accept` persists the ones it already persisted.
+ *
+ *  The ONE added field is `fills_gap`, which the audit's schema requires and the stub schema does
+ *  not have. It is filled from `coverage_rationale` rather than invented: on the activity prompt
+ *  that field is defined as "why this activity belongs AND how it DIFFERS IN KIND from the others",
+ *  which is the same one-line justification the CMS renders in that slot. `fills_gap` is
+ *  display-only (the accept path never sends it), and `coverage_rationale` is kept alongside it, so
+ *  nothing is lost or duplicated into a persisted column. */
+export function activityProposalsFromStubs(classes: unknown): ActivityStub[] {
+  if (!Array.isArray(classes)) return [];
+  return classes.map((c) => {
+    const stub = (c ?? {}) as ActivityStub;
+    const why = typeof stub.coverage_rationale === "string" ? stub.coverage_rationale : "";
+    return { ...stub, fills_gap: why };
+  });
+}
+
+/** The audit's `coverage_read`, WRITTEN BY THE BACKEND on an activity track — the `activity_set`
+ *  schema has no such field, and the response shape only grows (API conventions), so the key
+ *  cannot simply go missing.
+ *
+ *  It is deliberately a statement of fact and nothing more: no model wrote it, so it must not read
+ *  like a model's reading of the track. `thin_areas` is empty because an activity track HAS no thin
+ *  areas — the quality bar is variety of KIND, not topic coverage, which is exactly the rule the
+ *  activity prompt inverts. The per-proposal `coverage_rationale` carries how each one differs. */
+export function activityCoverageRead(
+  existingCount: number,
+  proposedCount: number
+): { summary: string; thin_areas: never[] } {
+  const items = existingCount === 1 ? "1 activity" : `${existingCount} activities`;
+  const props = proposedCount === 1 ? "1 new one" : `${proposedCount} new ones`;
+  return {
+    summary:
+      `This is an activity track, so there is no coverage map: ${items} already on it, and the ` +
+      `activity prompt proposed ${props}. An activity set is judged on variety of KIND (what the ` +
+      `reader DOES), not on topic coverage — two activities about the same thing are fine, the ` +
+      `same action twice is not. Each proposal's coverage_rationale says how it differs. ` +
+      `This summary is written by the backend, not by the model.`,
+    thin_areas: [],
+  };
+}

@@ -6,6 +6,7 @@ import {
   pipelineInProgressError,
   type ActivePipelineJob,
 } from "./activePipeline";
+import { ACTIVITY_PROMPT_TYPE, missingActivityPromptMessage } from "./activityTracks";
 
 // ---------------------------------------------------------------------------
 // Slice A1 — type-aware preconditions for POST /jobs.
@@ -104,6 +105,18 @@ export async function activityTrackRef(trackId: string): Promise<ActivityTrackRe
   };
 }
 
+/** Is there an ACTIVE `prompts` row of this type on this deployment? Used only to answer the
+ *  coverage audit's one remaining activity refusal with a 400 instead of a job that fails on poll
+ *  (A2 reversed, 2026-12-05). The loader in the handler is `.single()`, and a partial unique index
+ *  (`prompts_one_active_per_type`) already makes a second active row impossible, so "exists" is
+ *  the whole question. */
+export async function hasActivePrompt(promptType: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("prompts").select("id").eq("prompt_type", promptType).eq("is_active", true).maybeSingle();
+  if (error) throw new Error(`Failed to look up the ${promptType} prompt row: ${error.message}`);
+  return !!data;
+}
+
 /** `lessons.kind` for the lesson that owns this segment, or null when either row is missing. */
 export async function segmentLessonKind(segId: string): Promise<"lesson" | "activity" | null> {
   const { data: seg, error: sErr } = await supabase
@@ -136,8 +149,10 @@ export type PreconditionDeps = {
   /** The queued/running `track_pipeline` job on this track, or null. Migration 141's index is
    *  what actually prevents a second one; this is how the refusal names it. */
   activePipelineJob: (trackId: string) => Promise<ActivePipelineJob | null>;
-  /** A1/A2: the track's activity flag, for the coverage-audit refusal. */
+  /** A1/A2: the track's activity flag — it decides which prompt the coverage audit reads. */
   activityTrackRef: (trackId: string) => Promise<ActivityTrackRef | null>;
+  /** A2 reversed: whether this deployment has seeded the prompt an activity track needs. */
+  hasActivePrompt: (promptType: string) => Promise<boolean>;
   /** A4: the kind of the lesson owning a segment, for the quiz refusals. */
   segmentLessonKind: (segId: string) => Promise<"lesson" | "activity" | null>;
 };
@@ -148,6 +163,7 @@ const realDeps: PreconditionDeps = {
   existingIds,
   activePipelineJob: (trackId) => findActivePipelineJob(supabase, trackId),
   activityTrackRef,
+  hasActivePrompt,
   segmentLessonKind,
 };
 
@@ -197,27 +213,26 @@ export async function checkJobPrecondition(
     }
   }
 
-  // --- coverage audit: not on an activity track (A2, 2026-12-04) ----------------------
-  // The audit is a COVERAGE engine: it maps which subtopics a track covers and proposes the
-  // lesson stubs that fill the gaps (docs/FINDINGS-activity-tracks.md §3). A set of activities is
-  // not a coverage problem — "a short walk after lunch" and "ten minutes of stretching" are not
-  // distinct subtopics — and the audit prompt would suppress the second as a duplicate. Refused
-  // outright for now rather than answered badly. Checked here so the CMS gets a 400 it can show
-  // instead of a 202 and a job that fails on poll.
+  // --- coverage audit on an activity track (A2 REVERSED, Mark 2026-12-05) -------------
+  // It used to be refused outright (`activity_track_not_auditable`, now GONE). That was wrong in
+  // one concrete way: this audit is the CMS's only generate door, so refusing it left an activity
+  // track with no way to generate anything at all. It now RUNS, reading `activity_set` instead of
+  // `coverage_audit`, and the proposals go through the unchanged coverage-accept path.
+  // The ONE case still refused is a deployment that has flagged a track but never seeded that
+  // prompt. The handler would fail with the same sentence anyway; answering it here turns a 202
+  // and a job that dies on poll into a 400 the CMS can show, and the message names the fix.
   if (type === "coverage_audit") {
     const trackId = typeof input.track_id === "string" ? input.track_id : null;
     if (trackId) {
       const t = await deps.activityTrackRef(trackId);
-      if (t?.is_activity_track) {
+      if (t?.is_activity_track && !(await deps.hasActivePrompt(ACTIVITY_PROMPT_TYPE))) {
         return {
           ok: false,
           status: 400,
-          code: "activity_track_not_auditable",
+          code: "activity_set_prompt_missing",
           message:
-            `Track "${t.track_name ?? t.id}" is an ` +
-            `activity track, and the coverage audit only reads lesson coverage. Generate its ` +
-            `activities with generate_lessons (which uses the activity_set prompt), or audit a ` +
-            `lesson track instead.`,
+            `Track "${t.track_name ?? t.id}" is an activity track, and ` +
+            missingActivityPromptMessage(),
         };
       }
     }

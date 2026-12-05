@@ -436,7 +436,9 @@ prompt fails the job with **`no activity_set prompt for this domain: … Seed on
 deployment, or clear tracks.is_activity_track.`** — seeding `activity_set` is a separate
 per-domain step, so there is no fallback to the lesson prompt. `activity_set` must be its own
 prompt_type rather than a second active `lesson` row: the loader is `.single()`, so two active rows
-of one type fail every run instead of picking one.
+of one type fail every run instead of picking one. **The `coverage_audit` job reads the same row on
+a flagged track** (§2m, 2026-12-05) — so one seeded `activity_set` row serves both generation
+doors, and the CMS's door is the audit.
 
 System prompt + output schema + model/params are composed from the DB `prompts`
 row (`prompt_type = 'lesson'`, or `'activity_set'` on an activity track; `is_active = true`) —
@@ -2629,14 +2631,58 @@ the comparative gap-fill that `generate_lessons` already does — the **analysis
 NOTHING**; a human picks; a separate **sync accept** inserts via the same atomic RPC. No
 generation-pipeline change.
 
-**NOT ON AN ACTIVITY TRACK (A2, 2026-12-04).** `POST /jobs { type:"coverage_audit" }` on a track
-whose `is_activity_track` is true is **`400 activity_track_not_auditable`**, named by the
-precondition before any job row exists, and the handler refuses a job created any other way as a
-second line of defence. The audit is a lesson-COVERAGE engine — it maps which subtopics a track
-covers and proposes the stubs that fill the gaps — and a set of activities is not a coverage
-problem, so it would be answered badly rather than usefully
-(`docs/FINDINGS-activity-tracks.md` §3). Generate an activity track's content with
-`generate_lessons` (which reads `activity_set`).
+**ON AN ACTIVITY TRACK IT READS `activity_set` (A2 REVISED, 2026-12-05).** It used to be refused
+with `400 activity_track_not_auditable`; **that code is GONE** and nothing returns it any more.
+The reason: this audit is the CMS's only generate door — the CMS never calls `generate_lessons`
+directly — so refusing it left an activity track with no way to generate anything at all.
+
+On a track whose `is_activity_track` is true the job runs normally and loads
+`prompt_type = 'activity_set'` instead of `'coverage_audit'`. **Both shapes of the job are
+covered**: generate-on-empty (no existing items) and the gap audit (some already there). Three
+things differ and nothing else:
+- **the prompt row** — `activity_set`, the same row `generate_lessons` uses on a flagged track;
+- **two headers in the runtime message.** `EXISTING LESSONS IN THIS TRACK — map coverage across
+  subtopic … propose ONLY gap-fillers; do not duplicate or closely overlap these` becomes
+  `EXISTING ACTIVITIES IN THIS TRACK — do not propose an activity whose ACTION is already here; a
+  similar subject is fine, the same gesture is not`, and the empty-track line becomes
+  `None yet — propose a starting set for this track.` The lesson wording is the OPPOSITE of what
+  the activity prompt is told to do (it allows two activities about the same thing and rejects the
+  same ACTION twice), so leaving it would have the runtime message fight the seeded prompt.
+  Everything else — TRACK, AVAILABLE TOPICS, the priority-anchor line, AUTHOR INSTRUCTIONS — is
+  byte-identical;
+- **the shape translation**, below.
+`ai_generation_log.operation` is `activity_set_audit` rather than `coverage_audit` on that path,
+and its `notes` carry `prompt_type` and `kind`.
+
+**THE RESPONSE SHAPE DOES NOT CHANGE** (API conventions: app-facing shapes only grow). The two
+prompt rows answer differently — `coverage_audit` returns `{ coverage_read, proposals[] }`,
+`activity_set` returns `{ classes[] }` (the same stub, with no `fills_gap`) — so the backend
+translates (`src/lib/activityTracks.ts`, pure and unit-tested):
+- every stub field passes through **verbatim**: `lesson_name`, `internal_name`, `description`,
+  `topic`, `priority`, `min_child_age`, `max_child_age`, `band_rationale`, `safety_sensitive`,
+  `coverage_rationale`. So accepting an activity proposal persists exactly what accepting a lesson
+  proposal persists;
+- **`fills_gap` is filled from that proposal's own `coverage_rationale`**, not invented. On the
+  activity prompt that field means "why this activity belongs AND how it DIFFERS IN KIND from the
+  others", which is the one-line justification this slot renders. `coverage_rationale` is kept
+  alongside it, so nothing is lost;
+- **`coverage_read` is written by the BACKEND**, because the stub schema has no such field and the
+  key cannot simply go missing. It is a statement of fact that says so in its own text, and
+  `thin_areas` is `[]` — an activity track has no thin areas, because the bar is variety of KIND,
+  not topic coverage.
+
+**Accepted through the UNCHANGED accept path.** `POST /lessons/coverage-accept` already stamps
+`lessons.kind` from the track (A1), so an activity track's proposals land as `kind='activity'`
+with no new route and no new field.
+
+**The ONE case still refused: `400 activity_set_prompt_missing`** — a deployment that flagged a
+track but never seeded the prompt. The message is the same sentence `generate_lessons` gives,
+because the fix is the same: *"no activity_set prompt for this domain: … Seed one for this
+deployment, or clear tracks.is_activity_track."* Named by the precondition before any job row
+exists; the handler would fail with the same sentence anyway, as its second line of defence. A
+LESSON track never triggers that lookup at all. Seeded as of 2026-12-05: **onward only**
+(`migrations/onward/004`) — financial and Moosii have no `activity_set` row yet, so a flagged
+track there gets this 400.
 
 **Analyze — `POST /jobs { type:"coverage_audit" }`** (admin/internal). Async job (202 +
 job; poll `jobs.result`).
@@ -2663,10 +2709,16 @@ jobs.result: {
     // allow-set-constrained `proposals[].topic`. Both `area` and `age_band` are always
     // present; the literal "all" in either means it spans every subtopic / every age band.
     // On an empty track, `thin_areas` enumerates the major uncovered areas across the span.
+    // ON AN ACTIVITY TRACK this is written by the BACKEND and thin_areas is [] — see above.
   existing_lessons: [ { lesson_name, description, min_child_age, max_child_age, priority, topic } ], // echoed for side-by-side
+    // the track's existing ITEMS — activities on an activity track; the key keeps its name
   proposals: [ { lesson_name, internal_name, description, min_child_age, max_child_age, topic, priority,
                  band_rationale, safety_sensitive, coverage_rationale, fills_gap } ],
-  model
+  model,
+  prompt_type,   // ADDITIVE 2026-12-05: 'coverage_audit' | 'activity_set' — which door ran
+  kind           // ADDITIVE 2026-12-05: 'lesson' | 'activity' — what an accept will stamp.
+                 // The same two fields generate_lessons reports, so a CMS or a log can tell
+                 // without re-reading the track.
 }
 ```
 Each proposal carries `topic` (from the topics allow-set) + `priority` — the fields the
@@ -4442,7 +4494,7 @@ every later switch.
 
 `is_activity_track boolean NOT NULL DEFAULT false`. True means **everything generated on this
 track is an activity**: `generate_lessons` loads the `activity_set` prompt (§2a), every insert
-path stamps `lessons.kind = 'activity'`, the coverage audit refuses the track (§2m) and no quiz is
+path stamps `lessons.kind = 'activity'`, the coverage audit reads `activity_set` too (§2m) and no quiz is
 ever planned or generated for its segments (§2d). False — the default, and every pre-142 row — is
 an ordinary lesson track and behaves exactly as before. There is no mixing inside a track.
 

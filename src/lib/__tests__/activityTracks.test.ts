@@ -3,12 +3,14 @@
 // Covers the three decisions that must agree across generate_lessons, POST /lessons/coverage-accept
 // and POST /tracks/import: which prompt_type writes the stubs, which lessons.kind the rows are
 // stamped with, and what POST /tracks/import accepts. The refusals that need a database read
-// (coverage audit on an activity track, quizzes on an activity) are in
+// (the coverage audit's one remaining activity refusal, quizzes on an activity) are in
 // src/routes/__tests__/jobPreconditions.test.ts, where the deps are injectable.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ACTIVITY_PROMPT_TYPE,
+  activityCoverageRead,
+  activityProposalsFromStubs,
   isActivityTrack,
   lessonKindForTrack,
   missingActivityPromptMessage,
@@ -109,4 +111,78 @@ test("import: a non-boolean is_activity_track is a payload error", () => {
     .includes("track.is_activity_track"));
   assert.ok(fieldsOf(base({ name: "Activities", is_activity_track: 1 } as never))
     .includes("track.is_activity_track"));
+});
+
+// ------------------------------------------- the coverage audit's shape translation (A2 reversed)
+// activity_set answers { classes[] }; the CMS reads { coverage_read, proposals[] }. These two
+// functions are that translation, and they are the reason an activity track has a generate door.
+
+/** One stub exactly as the shared `lesson_stubs` schema requires it. */
+const stub = (over: Record<string, unknown> = {}) => ({
+  lesson_name: "Put the kettle on and sit down with it",
+  internal_name: "Rest ritual: a deliberate pause with a hot drink",
+  description: "If you feel like it, make a drink and sit with it, doing nothing else.",
+  topic: "Rest and energy",
+  priority: 110,
+  min_child_age: null,
+  max_child_age: null,
+  band_rationale: "For a reader whose days have no shape now that appointments have stopped.",
+  safety_sensitive: false,
+  coverage_rationale: "Same ground as the stretching one, but this is resting on purpose.",
+  ...over,
+});
+
+test("audit translation: every stub field passes through VERBATIM", () => {
+  const input = stub();
+  const [out] = activityProposalsFromStubs([input]);
+  for (const [k, v] of Object.entries(input)) {
+    assert.deepEqual(out[k], v, `field ${k} was not carried through unchanged`);
+  }
+});
+
+test("audit translation: fills_gap is filled FROM coverage_rationale, which is also kept", () => {
+  const [out] = activityProposalsFromStubs([stub()]);
+  assert.equal(out.fills_gap, "Same ground as the stretching one, but this is resting on purpose.");
+  assert.equal(out.coverage_rationale, out.fills_gap, "coverage_rationale must survive alongside it");
+});
+
+test("audit translation: the fields coverage-accept persists are all present", () => {
+  // The accept route forwards exactly these; a missing one would silently default.
+  const [out] = activityProposalsFromStubs([stub({ safety_sensitive: true })]);
+  for (const f of ["lesson_name", "description", "topic", "priority", "min_child_age",
+                   "max_child_age", "safety_sensitive", "band_rationale", "internal_name"]) {
+    assert.ok(f in out, `accept needs ${f}`);
+  }
+  assert.equal(out.safety_sensitive, true, "a flagged activity must stay flagged through the accept");
+});
+
+test("audit translation: a missing or non-string coverage_rationale gives an empty fills_gap, never undefined", () => {
+  const [a] = activityProposalsFromStubs([stub({ coverage_rationale: undefined })]);
+  assert.equal(a.fills_gap, "");
+  const [b] = activityProposalsFromStubs([stub({ coverage_rationale: 42 })]);
+  assert.equal(b.fills_gap, "");
+});
+
+test("audit translation: a malformed or absent classes array is an empty list, not a throw", () => {
+  for (const bad of [undefined, null, {}, "classes", 7]) {
+    assert.deepEqual(activityProposalsFromStubs(bad as never), []);
+  }
+  assert.deepEqual(activityProposalsFromStubs([]), []);
+});
+
+test("coverage_read on an activity track is backend-written, says so, and has no thin areas", () => {
+  const read = activityCoverageRead(3, 2);
+  assert.deepEqual(read.thin_areas, [], "an activity track has no thin areas by definition");
+  assert.match(read.summary, /3 activities already on it/);
+  assert.match(read.summary, /2 new ones/);
+  assert.match(read.summary, /variety of KIND/);
+  // It must never read as if a model wrote it.
+  assert.match(read.summary, /written by the backend, not by the model/);
+});
+
+test("coverage_read counts read naturally at one, and at zero (generate-on-empty)", () => {
+  assert.match(activityCoverageRead(1, 1).summary, /1 activity already on it/);
+  assert.ok(activityCoverageRead(1, 1).summary.includes("proposed 1 new one."));
+  assert.match(activityCoverageRead(0, 5).summary, /0 activities already on it/);
+  assert.match(activityCoverageRead(0, 5).summary, /5 new ones/);
 });
