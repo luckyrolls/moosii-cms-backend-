@@ -25,6 +25,14 @@
 -- ARCHIVED lessons count: their kind was stamped too, and unarchiving one into a flipped track is
 -- the same inconsistency.
 --
+-- IT REFUSES A CHANGE, NOT A MENTION. The guard's first test is
+-- `NEW.is_activity_track IS DISTINCT FROM OLD.is_activity_track`, and it `RETURN NEW` for
+-- everything else. This matters because `BEFORE UPDATE OF is_activity_track` fires whenever the
+-- column appears in the SET list, WHATEVER the value — and the CMS saves a track by writing its
+-- whole fixed column list on every save. Without `IS DISTINCT FROM`, every ordinary track edit in
+-- the CMS would start failing the moment the track had one lesson. VERIFY probes that path
+-- explicitly (a same-value update on a track WITH lessons must succeed), not just the two flips.
+--
 -- CLASS: ADDITIVE. New column with a default (catalog-only in PG 11+, no table rewrite) + one new
 -- function and trigger. Nothing is replaced, so there is no md5 body guard to carry:
 --   * create_lessons_with_segments is NOT touched (107 already takes `kind`).
@@ -148,6 +156,7 @@ DECLARE
   v_with     uuid;
   v_without  uuid;
   v_probed   text := 'neither';
+  v_same     text := 'not probed';
 BEGIN
   -- 4a. The column, exactly as specified.
   SELECT count(*) INTO v_n FROM information_schema.columns
@@ -218,6 +227,35 @@ BEGIN
     END;
   END IF;
 
+  -- SAME-VALUE: a track WITH lessons must still accept an UPDATE that MENTIONS the column
+  --     without changing it. `BEFORE UPDATE OF is_activity_track` fires whenever the column is
+  --     in the SET list, whatever the value, and the CMS saves a track by writing its whole
+  --     fixed column list on every save — so this is the COMMON path, not an edge case. The
+  --     guard's `IS DISTINCT FROM` is what makes it pass; without it every track edit in the CMS
+  --     would fail the moment the track had one lesson. Two columns are written so the statement
+  --     is a real row update (a new row version, updated_at included), not a no-op the planner
+  --     could skip. Undone by raising a sentinel, like the positive probe.
+  IF v_with IS NOT NULL THEN
+    BEGIN
+      UPDATE public.tracks
+         SET is_activity_track = is_activity_track,   -- unchanged, but IN the SET list
+             track_name        = track_name
+       WHERE id = v_with;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION '142 VERIFY: the same-value probe updated no row (%)', v_with;
+      END IF;
+      RAISE EXCEPTION 'probe_142_samevalue_rollback';
+    EXCEPTION WHEN check_violation THEN
+      GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+      RAISE EXCEPTION '142 VERIFY: the guard REFUSED a same-value update on a track with lessons (%, hint %) — it must only refuse a CHANGE (IS DISTINCT FROM), or every CMS track save breaks once the track has a lesson', v_with, coalesce(v_hint, '(null)');
+    WHEN raise_exception THEN
+      IF SQLERRM <> 'probe_142_samevalue_rollback' THEN
+        RAISE EXCEPTION '142 VERIFY: the same-value update on a track with lessons failed, and it must be allowed: %', SQLERRM;
+      END IF;
+      v_same := 'same-value-allowed';
+    END;
+  END IF;
+
   -- POSITIVE: a track with NO lessons must be allowed. Undone by raising a sentinel.
   IF v_without IS NOT NULL THEN
     BEGIN
@@ -233,14 +271,27 @@ BEGIN
     END;
   END IF;
 
-  -- Re-prove 4c AFTER the probes: neither sub-block may have left a trace.
+  -- Re-prove 4c AFTER the probes: no sub-block may have left a trace. The flagged count covers
+  -- the two flip probes; the fingerprint also covers the same-value probe, which writes
+  -- track_name and (via any touch trigger) updated_at.
   SELECT count(*) INTO v_n FROM public.tracks WHERE is_activity_track;
   IF v_n <> 0 THEN
     RAISE EXCEPTION '142 VERIFY: a trigger probe leaked — % track(s) are flagged', v_n;
   END IF;
+  SELECT md5(coalesce(string_agg(
+           t.id::text || '|' || coalesce(t.track_name, '') || '|' || coalesce(t.track_type, '') ||
+           '|' || coalesce(t.priority::text, '') || '|' || coalesce(t."order"::text, '') ||
+           '|' || coalesce(t.weight::text, '') || '|' || coalesce(t.created_by, '') ||
+           '|' || t.test_group || '|' || coalesce(t.archived_at::text, '') ||
+           '|' || t.mode_archived::text || '|' || coalesce(t.updated_at::text, ''),
+           chr(10) ORDER BY t.id), '(no tracks)')) INTO v_txt
+    FROM public.tracks t;
+  IF v_txt <> (SELECT fingerprint FROM seed_142_before) THEN
+    RAISE EXCEPTION '142 VERIFY: a trigger probe leaked — the tracks fingerprint changed after the probes';
+  END IF;
 
-  RAISE NOTICE '142 VERIFY ok: tracks.is_activity_track boolean NOT NULL DEFAULT false, 0 flagged; % existing track(s) unchanged (same count, same live count, same fingerprint); tracks_activity_flag_guard_trg is BEFORE UPDATE OF is_activity_track FOR EACH ROW; guard exercised: %; nothing left behind',
-    (SELECT n_tracks FROM seed_142_before), v_probed;
+  RAISE NOTICE '142 VERIFY ok: tracks.is_activity_track boolean NOT NULL DEFAULT false, 0 flagged; % existing track(s) unchanged (same count, same live count, same fingerprint); tracks_activity_flag_guard_trg is BEFORE UPDATE OF is_activity_track FOR EACH ROW; guard exercised: %, %; nothing left behind (fingerprint re-checked after the probes)',
+    (SELECT n_tracks FROM seed_142_before), v_probed, v_same;
 END
 $ver$;
 

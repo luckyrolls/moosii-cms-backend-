@@ -4469,6 +4469,10 @@ could otherwise end up flagged one way with rows of the other kind. (Un-flagging
 activities carry `followup_after_days` / `verify_fact_key` would ALSO fail, at 107's CHECK, as a
 plain `23514` with no HINT — the trigger fires first, so that path is unreachable in practice.)
 
+**A save that merely MENTIONS the column is fine.** The guard tests
+`NEW.is_activity_track IS DISTINCT FROM OLD.is_activity_track` and passes everything else through,
+so the CMS can keep writing its whole fixed column list on every track save — `BEFORE UPDATE OF`
+fires on the column being in the SET list, not on its value, and only a real change is refused.
 A track with no lessons can still be flipped freely, in either direction.
 
 ### The same-group rule

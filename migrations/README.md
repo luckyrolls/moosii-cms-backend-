@@ -1845,7 +1845,14 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   the reverse). `BEFORE UPDATE OF is_activity_track` → `public.tracks_activity_flag_guard()`
   RAISEs `check_violation` with **`HINT = 'activity_track_has_lessons'`** when the track has any
   lesson; the message names the track and the count. The HINT is the stable string the CMS keys
-  off. A track with no lessons flips freely, either way. The function is SECURITY DEFINER,
+  off. A track with no lessons flips freely, either way.
+  **IT REFUSES A CHANGE, NOT A MENTION.** The guard's first test is
+  `NEW.is_activity_track IS DISTINCT FROM OLD.is_activity_track`, and it `RETURN NEW`s for
+  everything else. `BEFORE UPDATE OF is_activity_track` fires whenever the column is in the SET
+  list WHATEVER the value, and the CMS saves a track by writing its whole fixed column list every
+  time — so without `IS DISTINCT FROM` every ordinary track edit would start failing the moment
+  the track had one lesson. That is the common path, not an edge case, so VERIFY probes it
+  explicitly (Mark, 2026-12-04). The function is SECURITY DEFINER,
   `search_path = public, pg_temp`, REVOKEd from PUBLIC/anon/authenticated and GRANTed to
   `service_role` (the standing rule; a trigger fires regardless of EXECUTE privilege).
   **NOT TOUCHED, stated explicitly in the header:** `create_lessons_with_segments` (107 already
@@ -1862,15 +1869,24 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `BEFORE UPDATE OF is_activity_track` + `FOR EACH ROW`; then the guard is EXERCISED in rolled-back
   sub-blocks — a NEGATIVE probe on a track that has lessons must raise `check_violation` AND report
   `PG_EXCEPTION_HINT = 'activity_track_has_lessons'`, and a POSITIVE probe on a track with none
-  must succeed and is then undone by a sentinel `RAISE EXCEPTION 'probe_142_rollback'`. VERIFY
-  re-proves 0 rows flagged afterwards, so neither probe leaves anything behind.
+  must succeed and is then undone by a sentinel `RAISE EXCEPTION 'probe_142_rollback'`; and a
+  SAME-VALUE probe on a track that HAS lessons — `SET is_activity_track = is_activity_track,
+  track_name = track_name` — which must SUCCEED (a `check_violation` there is reported as "the
+  guard refused a same-value update … or every CMS track save breaks"), undone by its own
+  sentinel. After the probes VERIFY re-proves both 0 rows flagged AND the fingerprint, so no
+  probe can leave anything behind — the same-value one writes `track_name` and, through
+  `set_updated_at_trigger`, `updated_at`.
   **Rehearsal (COMMIT→ROLLBACK, financial, 2026-12-04, `-X -v ON_ERROR_STOP=1`):** psql exit 0 —
   `142 PRE-CHECK ok: domain=financial; 7 existing track(s) fingerprinted, none flagged yet` →
   `ALTER TABLE` / `CREATE FUNCTION` / `REVOKE` / `GRANT` / `CREATE TRIGGER` / `COMMENT` ×2 →
-  `142 VERIFY ok: tracks.is_activity_track is boolean NOT NULL DEFAULT false, 0 rows flagged;
+  `142 VERIFY ok: tracks.is_activity_track boolean NOT NULL DEFAULT false, 0 flagged;
   7 existing track(s) unchanged (same count, same live count, same fingerprint);
   tracks_activity_flag_guard_trg is BEFORE UPDATE OF is_activity_track FOR EACH ROW; guard
-  exercised: refused-with-lessons + allowed-when-empty; nothing left behind` → `ROLLBACK`.
+  exercised: refused-with-lessons + allowed-when-empty, same-value-allowed; nothing left behind
+  (fingerprint re-checked after the probes)` → `ROLLBACK`.
+  **Re-rehearsed unchanged after the same-value probe was added (financial, 2026-12-04, Mark's
+  request before the go):** identical output, psql exit 0, with all three probes reported —
+  `refused-with-lessons + allowed-when-empty, same-value-allowed`.
   **CODE DEPENDENCY — one-way only.** The code shipping with it tolerates the column being absent
   on a deployment that has not applied yet: every read goes through an untyped client (three
   "142 bridge" sites), a missing column simply reads as undefined, and `isActivityTrack()` treats
