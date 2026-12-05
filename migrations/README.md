@@ -47,12 +47,12 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 002, 003 — their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
-onward track: **000a + 000 + 001 + 002 ALL APPLIED (2026-12-04)**, with **003 DRAFT (pending
-apply)**. The project is bootstrapped, Mark has his CMS profile, slice 1 is DONE including the
-smoke test (`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, and the
-Render keys are set (stand-up step 20 DONE 2026-12-04 — `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-`IMAGE_GENERATOR=gemini`, `PROMPT_WRITER=openai`), so generation runs. 003 adds the 29 demo
-tracks and is waiting on Mark's go.
+onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04)**. The project is
+bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
+(`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, the Render keys are
+set (stand-up step 20 DONE 2026-12-04 — `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`IMAGE_GENERATOR=gemini`, `PROMPT_WRITER=openai`) so generation runs, and 003 has seeded the 29
+demo tracks with T01 Getting Started as the default track.
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1979,7 +1979,7 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `lesson_titles` exists. All 26 lint rules are severity `error`, so all 26 also feed the "## Avoid"
   prevention block in the generation prompt.
 
-- **onward/003 — the 29 demo tracks** — **DRAFT (pending apply), rehearsed onward 2026-12-04.**
+- **onward/003 — the 29 demo tracks** — **APPLIED onward (2026-12-04).**
   The catalogue onward's demo runs on. Source is `docs/cancer/onward-tracks-insert.xlsx`, sheet
   "Tracks", rows 2–30 — all 29 carry `insert = Y`. The file is GENERATED from the workbook, not
   retyped, so every name and description is byte-for-byte the sheet's (all plain ASCII; no quoting
@@ -2039,7 +2039,28 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   VERIFY notice now also names the lowercase track_type and `priority = slot * 50`). A
   read-only re-check after it proved nothing was written (tracks 1, workbook-tracks 0,
   new_user_tracks 0).
-  **Not applied — waiting on Mark's go.**
+  **APPLY (onward, 2026-12-04, Mark's go).** Identity confirmed read-only first: `postgres`,
+  system_identifier 7709921036448056681, PG 17.12, `domain = onward`, 1 track and 0
+  `new_user_tracks` rows; the working-tree file identical to the commit (323 lines, 23,685 bytes,
+  0 CR). The file ran exactly as committed:
+  `BEGIN` → `CREATE TABLE` → `INSERT 0 29` (seed table) → `CREATE TABLE` →
+  `NOTICE: onward 003 PRE-CHECK ok: domain=onward; 29 seed rows, 29 distinct names, none of them
+  already live; 1 existing track(s) will be left untouched` → `INSERT 0 29` (tracks) →
+  `INSERT 0 1` (new_user_tracks) →
+  `NOTICE: onward 003 VERIFY ok: 29 tracks created_by onward-workbook, all test_group live, every
+  field matching the sheet (track_type lowercase per the onward CMS registry, priority = slot * 50
+  so priority ASC gives workbook order); T01 Getting Started registered in new_user_tracks exactly
+  once; T18 and T29 descriptions begin HOLD:; no carriage returns; pre-existing rows untouched`
+  → `COMMIT`, psql exit 0.
+  **Post-apply, read-only:** `tracks` 30 (29 workbook + the one pre-existing), `new_user_tracks` 1
+  = Getting Started at priority 50. track_type now holds exactly the five registry values —
+  physical 11, emotional 8, life 6, foundations 3, transition 2 — and nothing else in the project.
+  29 distinct priorities, 50 … 1450; `priority ASC` gives Getting Started, After the Bell: What
+  Now?, Your Follow-up Care, Rebuilding Energy … Welcome Back, Getting Through Treatment Days,
+  Facing a Recurrence. The two HOLD rows are When Mood Is Low (900) and Facing a Recurrence (1450).
+  0 rows with a carriage return, 0 off-default weights, 0 archived, 0 mode_archived. The one tie
+  predicted by flag 5 is visible: `Preparing for a checkup` and `After the Bell: What Now?` both
+  sit at priority 100 / order 2.
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
