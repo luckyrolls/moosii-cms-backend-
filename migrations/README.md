@@ -1985,41 +1985,58 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   retyped, so every name and description is byte-for-byte the sheet's (all plain ASCII; no quoting
   hazards). Blue columns are the data; the ten grey columns (journey_phase … hold_reason) are
   reference only and are NOT stored.
-  **Mapping:** `track_name`/`description`/`track_type` → the same columns; sheet `order` 1–29 →
-  `tracks."order"` (reserved word, quoted); `created_by` → `onward-workbook` on all 29;
+  **Mapping:** `track_name`/`description` → the same columns; `track_type` → the EXACT value the
+  onward CMS registry offers — `foundations` / `transition` / `physical` / `emotional` / `life`
+  (lowercase values, Capitalized labels; `moosii-cms src/domains/onward.ts` `trackTypes`, read-only
+  2026-12-04), so the sheet's Capitalized text is the label and the lowercase value is what is
+  stored; sheet `order` 1–29 → `tracks."order"` (reserved word, quoted); the same sequence →
+  `tracks.priority = slot * 50` (T01 = 50 … T29 = 1450), which is the CMS reorder convention, not
+  an invention — `renumber_track_priority_order` sets `priority = u.ord * 50` for the ids in
+  displayed order and the CMS lists tracks `.order('priority', { ascending: true, nullsFirst:
+  false })` (`moosii-cms src/data/tracks.ts:200`, RPC at `:250`, "Re-space ALL ordered tracks to
+  50,100,150…"), so LOWER sorts FIRST and T01 leads; `created_by` → `onward-workbook` on all 29;
   `test_group` → `live` (NOT NULL, no default, CHECK in live/mem/mdm/legacy); `default_track = Y`
   on T01 → one `public.new_user_tracks` row, the same insert pattern as financial's 084 §7.
-  `priority` (100), `weight` (30), `mode_archived` (false), `archived_at`, `last_updated` and
+  `weight` (30), `mode_archived` (false), `archived_at`, `last_updated` and
   `new_user_tracks.reason_label` are all left at their defaults.
   **`track_code` (T01…T29) is NOT STORED** — `tracks` has no internal-name/code/slug column (14
   columns, checked read-only), so per the brief it is skipped. It survives as the `slot` and the
   trailing comment in the seed table, and as the deterministic uuid
   `0d030000-0000-4000-8000-0000000000NN` where NN is the T-number — so a later migration can name a
   track without a name lookup.
-  **Flags (in the file's header, none blocking):** 1. the sheet's sequence goes to `"order"`, NOT
-  `priority` — priority is what the MLP reads as `track_priority`
-  (`src/jobs/handlers/rebuildMlp.ts:487`) and setting it from a display sequence would be a routing
-  change, out of scope; nothing in this backend reads `tracks."order"` at all. 2. `track_type` case
-  — the sheet's Foundations/Transition/Physical/Emotional/Life vs the one pre-existing onward
-  track's lowercase `emotional`; inserted as written, and none of the five is the one string that
-  changes behaviour (`Age`, `src/mlp/generateFullMLP.ts:209`). 3. `tracks.track_name` has NO unique
-  index, unlike `lessons` since 061, so the PRE-CHECK is the ONLY duplicate protection. 4. the two
-  HOLD notes sit in a reader-facing column. 5. the pre-existing track keeps `order = 2`, now tied
-  with T02.
+  **Flags (in the file's header, none blocking):** 1. BOTH `"order"` and `priority` carry the
+  sequence, by different conventions — `"order"` the literal 1–29 (read by nothing in this
+  backend; on Moosii 48 of ~70 tracks still sit on the default `order = 2`), `priority` the
+  `slot * 50` the CMS sorts by. `priority` is ALSO what the MLP reads as `track_priority`
+  (`src/jobs/handlers/rebuildMlp.ts:487`), so the sequence is not purely cosmetic — it is the track
+  ordering the plan builder sees. Mark's instruction, 2026-12-04. 2. `track_type` is stored
+  lowercase per the registry, which also agrees with the one pre-existing onward track
+  (`emotional`), so the project ends up with one spelling per type and every row resolves in the
+  CMS dropdown; the column itself is free text with no CHECK, and none of the five is the one
+  string that changes behaviour (`Age`, `src/mlp/generateFullMLP.ts:209`). 3. `tracks.track_name`
+  has NO unique index, unlike `lessons` since 061, so the PRE-CHECK is the ONLY duplicate
+  protection. 4. the two HOLD notes sit in a reader-facing column. 5. the pre-existing track is
+  left untouched so it keeps `order = 2` AND `priority = 100`, both tying with T02; neither column
+  is unique, so only those two sort in an undefined order relative to each other, and one
+  drag-and-drop in the CMS re-spaces all 30.
   **PRE-CHECK:** domain = `onward`; 29 seed rows with 29 distinct names; none of those names already
   live (case-insensitive, trimmed); records the pre-insert row counts so VERIFY can prove nothing
   else moved. **VERIFY:** 29 rows `created_by = onward-workbook`, all `test_group = live`, every
-  field equal to the seed table (name, description, type, order, created_by, test_group, not
-  archived), T18 and T29 descriptions beginning `HOLD:` and exactly 2 such rows, T01 in
+  field equal to the seed table (name, description, type, order, priority, created_by, test_group,
+  not archived), T18 and T29 descriptions beginning `HOLD:` and exactly 2 such rows, T01 in
   `new_user_tracks` exactly once and that table up by exactly 1, `tracks` up by exactly 29, 29
-  distinct order values, and no carriage return in any seeded text (the 002 CRLF trap; the file is
-  pinned `text eol=lf` in `.gitattributes`).
-  **Rehearsal (COMMIT→ROLLBACK, onward, 2026-12-04):** `INSERT 0 29` into the seed table →
+  distinct order values AND 29 distinct priorities, every row at `priority = slot * 50`, that
+  `priority ASC` really starts `Getting Started < After the Bell: What Now? < Your Follow-up Care`,
+  and no carriage return in any seeded text (the 002 CRLF trap; the file is pinned `text eol=lf` in
+  `.gitattributes`).
+  **Rehearsal (COMMIT→ROLLBACK, onward, 2026-12-04; re-run unchanged after the priority and
+  track_type edits):** `INSERT 0 29` into the seed table →
   `onward 003 PRE-CHECK ok: domain=onward; 29 seed rows, 29 distinct names, none of them already
   live; 1 existing track(s) will be left untouched` → `INSERT 0 29` + `INSERT 0 1` → `onward 003
   VERIFY ok: 29 tracks created_by onward-workbook, all test_group live, every field matching the
   sheet; T01 Getting Started registered in new_user_tracks exactly once; T18 and T29 descriptions
-  begin HOLD:; no carriage returns; pre-existing rows untouched` → `ROLLBACK`, psql exit 0. A
+  begin HOLD:; no carriage returns; pre-existing rows untouched` → `ROLLBACK`, psql exit 0 (the
+  VERIFY notice now also names the lowercase track_type and `priority = slot * 50`). A
   read-only re-check after it proved nothing was written (tracks 1, workbook-tracks 0,
   new_user_tracks 0).
   **Not applied — waiting on Mark's go.**
