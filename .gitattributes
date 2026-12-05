@@ -22,3 +22,4 @@ migrations/onward/002_generation_seed.sql text eol=lf
 # Same for onward's image prompt files: the frontmatter parser and the prompt bodies are
 # compared byte-for-byte against captures when these are tuned.
 prompts/image/onward/** text eol=lf
+migrations/onward/003_demo_tracks.sql text eol=lf

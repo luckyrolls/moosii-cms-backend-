@@ -43,14 +43,16 @@ dump of Moosii (confirmed 2026-09-12), so it carries the same schema through 068
 **THIRD PROJECT — onward (life after cancer), from 2026-12-02:** CREATED. Project ref
 `kgidcpuvsktqwwrzyvne`, system_identifier **7709921036448056681**, PG 17.12, us-east-1, free org.
 Built from a schema-only dump of Moosii taken AFTER **137** was applied there (restore DONE
-2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001, 002 —
-their own track, see "Onward track" below).
+2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001,
+002, 003 — their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
 on: **onward 141** (inherited through the post-137 dump; 138/139/140 are Moosii-only), plus the
-onward track: **000a + 000 + 001 + 002 ALL APPLIED (2026-12-04)** — the project is
-bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
-(`docs/onward-standup.md` step 17), and 002 has seeded the generation catalogue. Generation
-itself still waits on the two API keys on Render (stand-up step 20).)
+onward track: **000a + 000 + 001 + 002 ALL APPLIED (2026-12-04)**, with **003 DRAFT (pending
+apply)**. The project is bootstrapped, Mark has his CMS profile, slice 1 is DONE including the
+smoke test (`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, and the
+Render keys are set (stand-up step 20 DONE 2026-12-04 — `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`IMAGE_GENERATOR=gemini`, `PROMPT_WRITER=openai`), so generation runs. 003 adds the 29 demo
+tracks and is waiting on Mark's go.
 
 ## Reconciliation entries — enumerated (044+ / 0005+)
 The 006–043 + 0001–0004 range above predates per-entry logging. From **044** (main) and
@@ -1976,6 +1978,51 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   carriage return**, and none of `classify_update` / `questionnaire` / `questionnaire_checkin` /
   `lesson_titles` exists. All 26 lint rules are severity `error`, so all 26 also feed the "## Avoid"
   prevention block in the generation prompt.
+
+- **onward/003 — the 29 demo tracks** — **DRAFT (pending apply), rehearsed onward 2026-12-04.**
+  The catalogue onward's demo runs on. Source is `docs/cancer/onward-tracks-insert.xlsx`, sheet
+  "Tracks", rows 2–30 — all 29 carry `insert = Y`. The file is GENERATED from the workbook, not
+  retyped, so every name and description is byte-for-byte the sheet's (all plain ASCII; no quoting
+  hazards). Blue columns are the data; the ten grey columns (journey_phase … hold_reason) are
+  reference only and are NOT stored.
+  **Mapping:** `track_name`/`description`/`track_type` → the same columns; sheet `order` 1–29 →
+  `tracks."order"` (reserved word, quoted); `created_by` → `onward-workbook` on all 29;
+  `test_group` → `live` (NOT NULL, no default, CHECK in live/mem/mdm/legacy); `default_track = Y`
+  on T01 → one `public.new_user_tracks` row, the same insert pattern as financial's 084 §7.
+  `priority` (100), `weight` (30), `mode_archived` (false), `archived_at`, `last_updated` and
+  `new_user_tracks.reason_label` are all left at their defaults.
+  **`track_code` (T01…T29) is NOT STORED** — `tracks` has no internal-name/code/slug column (14
+  columns, checked read-only), so per the brief it is skipped. It survives as the `slot` and the
+  trailing comment in the seed table, and as the deterministic uuid
+  `0d030000-0000-4000-8000-0000000000NN` where NN is the T-number — so a later migration can name a
+  track without a name lookup.
+  **Flags (in the file's header, none blocking):** 1. the sheet's sequence goes to `"order"`, NOT
+  `priority` — priority is what the MLP reads as `track_priority`
+  (`src/jobs/handlers/rebuildMlp.ts:487`) and setting it from a display sequence would be a routing
+  change, out of scope; nothing in this backend reads `tracks."order"` at all. 2. `track_type` case
+  — the sheet's Foundations/Transition/Physical/Emotional/Life vs the one pre-existing onward
+  track's lowercase `emotional`; inserted as written, and none of the five is the one string that
+  changes behaviour (`Age`, `src/mlp/generateFullMLP.ts:209`). 3. `tracks.track_name` has NO unique
+  index, unlike `lessons` since 061, so the PRE-CHECK is the ONLY duplicate protection. 4. the two
+  HOLD notes sit in a reader-facing column. 5. the pre-existing track keeps `order = 2`, now tied
+  with T02.
+  **PRE-CHECK:** domain = `onward`; 29 seed rows with 29 distinct names; none of those names already
+  live (case-insensitive, trimmed); records the pre-insert row counts so VERIFY can prove nothing
+  else moved. **VERIFY:** 29 rows `created_by = onward-workbook`, all `test_group = live`, every
+  field equal to the seed table (name, description, type, order, created_by, test_group, not
+  archived), T18 and T29 descriptions beginning `HOLD:` and exactly 2 such rows, T01 in
+  `new_user_tracks` exactly once and that table up by exactly 1, `tracks` up by exactly 29, 29
+  distinct order values, and no carriage return in any seeded text (the 002 CRLF trap; the file is
+  pinned `text eol=lf` in `.gitattributes`).
+  **Rehearsal (COMMIT→ROLLBACK, onward, 2026-12-04):** `INSERT 0 29` into the seed table →
+  `onward 003 PRE-CHECK ok: domain=onward; 29 seed rows, 29 distinct names, none of them already
+  live; 1 existing track(s) will be left untouched` → `INSERT 0 29` + `INSERT 0 1` → `onward 003
+  VERIFY ok: 29 tracks created_by onward-workbook, all test_group live, every field matching the
+  sheet; T01 Getting Started registered in new_user_tracks exactly once; T18 and T29 descriptions
+  begin HOLD:; no carriage returns; pre-existing rows untouched` → `ROLLBACK`, psql exit 0. A
+  read-only re-check after it proved nothing was written (tracks 1, workbook-tracks 0,
+  new_user_tracks 0).
+  **Not applied — waiting on Mark's go.**
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
