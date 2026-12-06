@@ -51,7 +51,7 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 DRAFT (pending apply)** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06)** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
@@ -2341,8 +2341,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   '<uid>'; DELETE FROM public.app_settings WHERE key = 'demo_mode'; ALTER TABLE
   public.app_settings DROP CONSTRAINT app_settings_demo_mode_valid;` (onward only).
 
-- **onward/006 — seed `grounding_max_chars`** — **DRAFT (pending apply), rehearsed onward
-  2026-12-06.** *** ONWARD ONLY ***. ADDITIVE: ONE `INSERT … ON CONFLICT DO NOTHING` into
+- **onward/006 — seed `grounding_max_chars`** — **APPLIED onward (2026-12-06, Mark's go),
+  rehearsed the same day.** *** ONWARD ONLY ***. ADDITIVE: ONE `INSERT … ON CONFLICT DO NOTHING` into
   `app_settings`. No DDL, no UPDATE, no DELETE, no parameters.
   **WHY.** Migration 110 put the REFERENCE-DOCUMENT size cap in `app_settings.grounding_max_chars`
   and left **no fallback number in code** on purpose — a missing cap FAILS the job before the LLM
@@ -2375,6 +2375,16 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   schema dump. They gate the ACTIVITY FOLLOW-UP feature, a separate decision from document
   grounding, so they are not bundled in here. After 006 onward's `app_settings` is exactly
   `demo_mode, domain, grounding_max_chars`.
+  **APPLIED (onward, 2026-12-06, Mark's go).** Identity confirmed read-only first (`postgres`,
+  system_identifier 7709921036448056681, `domain = onward`); working-tree file byte-identical to
+  the commit. Verbatim: `onward 006 PRE-CHECK ok: domain=onward,
+  system_identifier=7709921036448056681; grounding_max_chars absent; the value CHECK is present and
+  validated; 2 app_settings row(s) fingerprinted` → `INSERT 0 1` → `onward 006 VERIFY ok:
+  grounding_max_chars = 30000 (parses as a positive integer, matches Moosii and financial); 3
+  app_settings row(s) now (demo_mode,domain,grounding_max_chars); domain=onward and demo_mode=true
+  untouched; no pre-existing value moved` → `COMMIT`, psql exit 0.
+  **Post-apply, read-only:** `app_settings` 3 rows — `demo_mode true` (2026-12-06),
+  `domain onward` (still 2026-12-04, untouched), `grounding_max_chars 30000` (2026-12-06).
   **NO TYPES REGEN** — a ROW, not a column.
   **UNDO:** `DELETE FROM public.app_settings WHERE key = 'grounding_max_chars';` (onward only).
 
