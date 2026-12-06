@@ -4507,12 +4507,14 @@ Body `{ "depth": "activity" | "full" }`. No default — an omitted or misspelled
   `source IN ('platform_api','estimated')`, and the `"user"` onboarding columns —
   `onboarding_complete = false` (never NULL) and the three `has_seen_*` flags false.
 
-**`symptom_detections` (migration 144) is NOT yet in the `deleted` map.** `reset_test_account`
-deletes the classify subtree **by name**, from a literal list, so a new audit table has to be added
-to it; migration **145 is DRAFT and REVIEW REQUIRED** (it replaces the function) and is not part of
-144's apply. Until it lands, those rows are removed only by the `user_update_events` ON DELETE
-CASCADE — which reaches every row this backend writes, because the insert is gated on `event_id` —
-but the count is not reported and a row with a NULL `event_id` would survive a full reset.
+**`symptom_detections` (migration 144) is in the `deleted` map from migration 145 onwards, which
+lands PER PROJECT.** `reset_test_account` deletes the classify subtree **by name**, from a literal
+list, so a new audit table has to be added to it. 145 adds a user-keyed `DELETE … WHERE user_id`
+(the table has no `child_id`, so it cannot join the shared loop) and counts it in the report, at
+both depths. **Applied on financial 2026-12-06; onward and Moosii await their goes.** Where it has
+not landed, those rows are removed only by the `user_update_events` ON DELETE CASCADE — which
+reaches every row this backend writes, because the insert is gated on `event_id` — but the count is
+not reported and a row with a NULL `event_id` would survive a full reset.
 
 **Never touched at either depth.** `user_facts` where `source = 'seed'` (the demo outcome story),
 `demo_outcome_series` / `demo_outcome_aggregate`, identity and billing tables, the social tables,

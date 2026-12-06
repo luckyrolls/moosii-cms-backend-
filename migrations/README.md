@@ -33,9 +33,11 @@ BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level 
 Moosii), so financial, onward and Moosii are level at 142.
 **143 is APPLIED ON ALL THREE** (2026-12-06, three separate goes in the order financial → onward →
 Moosii), so the three projects are level again at **143**.
-**144 is DRAFT on all three** (shared, rehearsed clean on each 2026-12-06) and needs **three
-separate goes** — financial → onward → Moosii. **145 is DRAFT on all three and REVIEW REQUIRED**
-(it replaces `reset_test_account`); it is **NOT part of 144's goes** and awaits a decision of its own.
+**144 and 145 are APPLIED ON FINANCIAL** (2026-12-06, Go A — 144 then 145 in one go) and remain
+**DRAFT on onward and Moosii**; each remaining project is its own go, in the order onward → Moosii.
+**145 was REVIEWED AND APPROVED by the planning chat (2026-12-06)** and now travels WITH 144, 144
+first — it replaces `reset_test_account`, so it is still a function replacement and its md5 guard
+is what makes that safe.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2352,7 +2354,7 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **APPLY ORDER WAS: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
 
 - **144 — the self-reported physical-symptom layer: `symptom_responses` + `symptom_detections`** —
-  **DRAFT (pending apply), rehearsed clean on ALL THREE 2026-12-06.** SHARED
+  **APPLIED FINANCIAL (2026-12-06, Go A); DRAFT on onward and Moosii.** SHARED
   (`moosii|financial|onward`). ADDITIVE: two NEW tables and nothing else — no column on an existing
   table, no trigger, no data, no change to any existing object.
   **WHY** (Mark, 2026-12-06): onward's free text comes from adults living after cancer, and a
@@ -2422,11 +2424,20 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **TYPES REGEN REQUIRED after the MOOSII apply** (two new tables; `gen:types` reads Moosii).
   **UNDO:** `DROP TABLE public.symptom_detections; DROP TABLE public.symptom_responses;`
   **APPLY ORDER: financial -> onward -> Moosii, each on its own go.**
+  **FINANCIAL APPLY (2026-12-06, Go A — 144 then 145 in the same go).** Identity confirmed first:
+  `postgres`, system_identifier **7678069749886157684**, PG **17.6**, `app_settings` domain row
+  `financial`. Pre-state read-only: both tables ABSENT, `reset_test_account` at
+  `7e1e60942f0eb69381ebc06bc2639e9c`. `psql exit 0`; PRE-CHECK notice `144 PRE-CHECK ok:
+  domain=financial, user_update_events present; symptom_responses absent, symptom_detections
+  absent`, then the VERIFY notice above verbatim. Independent post-check: `symptom_responses` 0
+  rows, `symptom_detections` 0 rows, 0 policies across both. INERT as predicted — financial still
+  has no active `classify_update` prompt, so no request touches either table.
 
-- **145 — `reset_test_account` also clears `symptom_detections`** — **DRAFT (pending apply),
-  rehearsed clean on ALL THREE 2026-12-06.** SHARED (`moosii|financial|onward`).
+- **145 — `reset_test_account` also clears `symptom_detections`** — **APPLIED FINANCIAL
+  (2026-12-06, Go A); DRAFT on onward and Moosii.** SHARED (`moosii|financial|onward`).
   **CLASS: *** REVIEW REQUIRED *** — it REPLACES AN EXISTING FUNCTION others rely on.**
-  ⚠ **NOT PART OF 144's GOES.** Do not apply it with 144 / onward 009 / onward 010.
+  **REVIEWED AND APPROVED by the planning chat (2026-12-06)**, and it now travels WITH 144 —
+  144 FIRST, then 145, in the same go per project.
   **WHY** (asked 2026-12-06): `reset_test_account` (127) deletes the classify subtree BY NAME,
   leaf-first, so the counts are reported and nothing depends on a cascade — invariant 5's lesson,
   written into its own comment. Its detections loop is a LITERAL list,
@@ -2467,7 +2478,12 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   DELETE appears exactly once and is counted in the report; the distress/health loop is untouched;
   signature, SECURITY DEFINER, search_path and privileges (service_role only) all unchanged.`
   **UNDO:** re-apply 127's section (e) — the body in git is the prior version.
-  **APPLY ORDER (when it has a go): financial -> onward -> Moosii, each on its own go, 144 first.**
+  **APPLY ORDER: financial -> onward -> Moosii, each on its own go, 144 first.**
+  **FINANCIAL APPLY (2026-12-06, Go A, immediately after 144).** `psql exit 0`; PRE-CHECK notice
+  `145 PRE-CHECK ok: domain=financial, symptom_detections present (144 applied), exactly 1
+  reset_test_account and its body is 127's known version (md5 7e1e60942f0eb69381ebc06bc2639e9c)`,
+  then the VERIFY notice above verbatim. Independent post-check: body md5 now
+  **`6f18457ca39086c8466441d995c25166`** and the body names `symptom_detections`.
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
