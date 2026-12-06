@@ -181,15 +181,19 @@ Built and pushed 2026-12-06, code first and the two data migrations held at the 
 
 | Piece | State |
 |---|---|
-| **143** (shared) `tracks.classifier_eligible boolean NOT NULL DEFAULT true` | **APPLIED financial 2026-12-06**; DRAFT on onward and Moosii. Rehearsed clean on all three; three separate goes: financial → onward → Moosii. |
+| **143** (shared) `tracks.classifier_eligible boolean NOT NULL DEFAULT true` | **APPLIED ON ALL THREE 2026-12-06** (financial → onward → Moosii, three separate goes). Types regenerated after the Moosii apply — a 3-line diff. |
 | `assembleCatalog()` filters on it — the SINGLE DOOR | **BUILT.** `src/lib/classifierEligibility.ts` (pure) + the one `tracks` query in `src/lib/classifyCatalog.ts`. Tolerates the old schema: on `42703`/`PGRST204` it loads the catalogue UNFILTERED and warns loudly, per "code tolerates the old schema". |
-| **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **DRAFT, CLASS: REVIEW REQUIRED** (it UPDATEs existing rows). Rehearsed with 143 in the same rolled-back transaction. |
+| **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **APPLIED onward 2026-12-06** after Mark reviewed the SQL. `UPDATE 2`; onward's classifier catalogue is now **29 of 31** tracks. Neither track is archived. |
 | `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
 | **onward/007** seeds the three `followup_*` settings | **APPLIED onward 2026-12-06**; additive. |
 
+**The guard is LIVE as of 2026-12-06.** `assembleCatalog()` on onward returns **29 of 31** tracks:
+*When Mood Is Low* and *Facing a Recurrence* are out, *Living with Fear of Recurrence* is in. So
+the hazard the guard was built for — the two held tracks entering the catalogue the moment a prompt
+row appears — is closed BEFORE any prompt row exists.
+
 **Not a prompt yet, on purpose.** No `classify_update` prompt row and no distress/health seed rows
-exist on onward, so the route cannot run there at all today. The guard lands FIRST precisely
-because the two held tracks are already in the catalogue the moment a prompt row appears.
+exist on onward, so the route still cannot run there at all today.
 
 **What the flag is NOT.** It is not archival: a flagged track stays visible in the CMS and the app,
 content can still be written for it, and **a human can still add it by hand**. If "nobody may ever

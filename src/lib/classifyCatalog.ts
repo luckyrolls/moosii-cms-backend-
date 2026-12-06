@@ -42,12 +42,14 @@ export async function assembleCatalog(): Promise<Catalog> {
   //        auto-addable — onward's "When Mood Is Low" and "Facing a Recurrence" (onward/008).
   //    The eligible filter degrades: `loadCatalogTracks` warns and retries unfiltered if 143 is
   //    not applied on this project yet (push deploys before an apply).
-  //    `archived_at` postdates database.types.ts → `as any` bridge (regenerate to drop it).
+  //    Both columns are in database.types.ts now (143 applied on all three, types regenerated),
+  //    so the old `(db as any)` bridge for `archived_at` is gone.
   const tracks = await loadCatalogTracks(({ eligibleOnly }) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let q = (db as any).from("tracks").select("id, track_name, description").is("archived_at", null);
+    let q = db.from("tracks").select("id, track_name, description").is("archived_at", null);
     if (eligibleOnly) q = q.eq(CLASSIFIER_ELIGIBLE_COLUMN, true);
-    return q.order("track_name") as Promise<TrackFetchResult>;
+    // The builder is THENABLE, not a Promise, so awaiting it needs the two-step cast. The columns
+    // themselves are fully typed — this says nothing about the shape of the row.
+    return q.order("track_name") as unknown as Promise<TrackFetchResult>;
   });
 
   // 2. add-track routing rules (the §7 view)

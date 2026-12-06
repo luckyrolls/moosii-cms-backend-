@@ -4905,6 +4905,7 @@ export type Database = {
       tracks: {
         Row: {
           archived_at: string | null;
+          classifier_eligible: boolean;
           created_at: string;
           created_by: string | null;
           description: string | null;
@@ -4923,6 +4924,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           archived_at?: string | null;
+          classifier_eligible?: boolean;
           created_at?: string;
           created_by?: string | null;
           description?: string | null;
@@ -4940,6 +4942,7 @@ export type Database = {
         };
         Update: {
           archived_at?: string | null;
+          classifier_eligible?: boolean;
           created_at?: string;
           created_by?: string | null;
           description?: string | null;

@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 143 · Moosii 142** (main);
+(Current APPLIED high-water, per project from 069: **financial 143 · Moosii 143** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
@@ -31,9 +31,8 @@ which is why financial goes 137 → 141 with nothing missing. **141 is SHARED an
 BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again.
 **142 is APPLIED ON ALL THREE** (2026-12-04, one go for all three: financial → onward →
 Moosii), so financial, onward and Moosii are level at 142.
-**143 is APPLIED on financial** (2026-12-06) and **still DRAFT on onward and Moosii** — it is
-shared, rehearsed clean on each 2026-12-06, and needs **three separate goes**: financial → onward →
-Moosii. So the high-water is **financial 143 · onward 142 · Moosii 142** until the other two land.
+**143 is APPLIED ON ALL THREE** (2026-12-06, three separate goes in the order financial → onward →
+Moosii), so the three projects are level again at **143**.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -51,10 +50,10 @@ Built from a schema-only dump of Moosii taken AFTER **137** was applied there (r
 2026-12-02), then bootstrapped by the ONWARD-ONLY files in `migrations/onward/` (000a, 000, 001,
 002, 003 — their own track, see "Onward track" below).
 Its high-water starts at Moosii's at the moment of the dump and is tracked per project from then
-on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
-142 applied directly), plus the
+on: **onward 143** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
+142 and 143 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 DRAFT** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06)** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
@@ -2269,9 +2268,9 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
   else is written.
 
-- **143 — `tracks.classifier_eligible`: the classifier's own eligibility flag** — **APPLIED
-  financial (2026-12-06, Mark's go); DRAFT on onward and Moosii, each awaiting its own go.**
-  Rehearsed clean on all three 2026-12-06. SHARED (`moosii|financial|onward`).
+- **143 — `tracks.classifier_eligible`: the classifier's own eligibility flag** — **APPLIED ON
+  ALL THREE (2026-12-06): financial, then onward, then Moosii, each on its own go.** Rehearsed
+  clean on all three the same day. SHARED (`moosii|financial|onward`).
   ADDITIVE and INERT: one `ADD COLUMN IF NOT EXISTS classifier_eligible boolean NOT NULL DEFAULT
   true` + a `COMMENT`. No trigger, no backfill, no data change — every existing row reads `true`,
   which is exactly today's behaviour.
@@ -2320,13 +2319,34 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   7 tracks, **7 eligible / 0 ineligible** (so the apply changed no behaviour, as intended);
   `has_column_privilege` true for BOTH `anon` and `authenticated` with no explicit grant; the
   column comment present.
-  ⚠ **TYPES REGEN IS DEFERRED TO THE MOOSII APPLY.** `npm run gen:types` generates from **MOOSII**
-  read-only, so it cannot see this column until 143 is applied there — running it now would produce
-  no change. Regenerate once, after the Moosii apply. Nothing in the code reads the column through
-  the generated types in the meantime (`classifyCatalog.ts` goes through a `(db as any)` query).
+  **APPLIED (onward, 2026-12-06, Mark's go).** Identity confirmed read-only first: `postgres`,
+  system_identifier **7709921036448056681**, PG **17.12**, `domain = onward`, 31 tracks, column
+  absent; and all three relevant track rows read back by id BEFORE the apply (T15 *Living with Fear
+  of Recurrence*, T18 *When Mood Is Low*, T29 *Facing a Recurrence* — the last two with descriptions
+  beginning `HOLD:`). File byte-identical to its commit. Verbatim: `143 PRE-CHECK ok: domain=onward,
+  public.tracks present with 31 row(s), classifier_eligible absent` -> `ALTER TABLE` + `COMMENT` ->
+  `143 VERIFY ok: tracks.classifier_eligible boolean NOT NULL DEFAULT true; all 31 track(s) eligible
+  (inert, as intended); anon and authenticated can SELECT it with no explicit grant` -> `COMMIT`,
+  psql exit 0. (`onward/008` was applied immediately after, in the same session — see its entry.)
+  **APPLIED (Moosii, 2026-12-06, Mark's go).** Identity confirmed read-only first: `postgres`,
+  system_identifier **7481590244898220655**, PG **15.8**, `domain = moosii`, **76 tracks of which 38
+  archived**, column absent; file byte-identical to its commit. Verbatim: `143 PRE-CHECK ok:
+  domain=moosii, public.tracks present with 76 row(s), classifier_eligible absent` -> `ALTER TABLE` +
+  `COMMENT` -> `143 VERIFY ok: tracks.classifier_eligible boolean NOT NULL DEFAULT true; all 76
+  track(s) eligible (inert, as intended); anon and authenticated can SELECT it with no explicit
+  grant` -> `COMMIT`, psql exit 0.
+  **Post-apply, read-only (Moosii):** `boolean` / NOT NULL / DEFAULT `true`; 76 tracks, **76
+  eligible / 0 ineligible**; `has_column_privilege` true for both `anon` and `authenticated`; and
+  the catalogue `assembleCatalog()` now sees is **38** tracks — unchanged, because all 38 exclusions
+  are archival, exactly as before 143.
+  **TYPES REGENERATED** after the Moosii apply (`npm run gen:types`, which reads MOOSII, so it had
+  to be last): the diff is **exactly 3 lines** — `classifier_eligible: boolean` on `tracks` Row and
+  `classifier_eligible?: boolean` on Insert and Update. Nothing else moved. The stale
+  `(db as any)` bridge in `classifyCatalog.ts` — which existed for `archived_at`, not for this
+  column — was dropped in the same pass; only the thenable->Promise cast remains, which says nothing
+  about the row shape. `npx tsc --noEmit` clean, `npm test` 857/746 pass/111 skipped/0 fail.
   **UNDO:** `ALTER TABLE public.tracks DROP COLUMN classifier_eligible;`
-  **APPLY ORDER: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
-  **STILL TO APPLY: onward, then Moosii.**
+  **APPLY ORDER WAS: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
@@ -2499,8 +2519,9 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DELETE FROM public.app_settings WHERE key IN ('followup_max_asks',
   'followup_grace_days','followup_verified_bonus');` (onward only).
 
-- **onward/008 — the two tracks the classifier may NEVER auto-add** — **DRAFT (pending apply),
-  rehearsed onward 2026-12-06. CLASS: REVIEW REQUIRED** (it UPDATEs existing rows).
+- **onward/008 — the two tracks the classifier may NEVER auto-add** — **APPLIED onward
+  (2026-12-06, Mark's go after review), rehearsed the same day. CLASS: REVIEW REQUIRED** (it
+  UPDATEs existing rows).
   *** ONWARD ONLY ***. REQUIRES **143** applied on onward first (the PRE-CHECK refuses the run
   otherwise, so the order cannot be got wrong).
   **WHAT:** `UPDATE public.tracks SET classifier_eligible = false` for exactly TWO ids —
@@ -2542,6 +2563,22 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **NOT ARCHIVAL:** both tracks stay fully visible in the CMS and the app, content can still be
   written for them, and a HUMAN CAN STILL ADD EITHER BY HAND. If that must also be impossible,
   this file is not the mechanism.
+  **APPLIED (onward, 2026-12-06, Mark's go after reviewing the full SQL).** Run immediately after
+  143 landed on onward, in the same session. Identity confirmed read-only first (`postgres`,
+  system_identifier 7709921036448056681, PG 17.12, `domain = onward`) along with all three target
+  rows by id; file byte-identical to its commit (209 lines, 0 CR, md5
+  `8fa3949894e4f0c112c51c659cede445`). Verbatim: `onward 008 PRE-CHECK ok: domain=onward,
+  system_identifier=7709921036448056681, 143 applied; both target tracks present with matching
+  names; 0 of them already ineligible; no other track ineligible; T15 Living with Fear of Recurrence
+  is currently eligible=true (must stay true); 2 of 2 targets still carry the "HOLD:" description;
+  31 track row(s) fingerprinted` -> `UPDATE 2` -> `onward 008 VERIFY ok: exactly 2 tracks are
+  classifier_eligible = false and they are the intended two (Facing a Recurrence + When Mood Is
+  Low); T15 Living with Fear of Recurrence still eligible; the other 29 track(s) still eligible; no
+  name and no archived_at changed; 31 row(s) total, unchanged` -> `COMMIT`, psql exit 0.
+  **Post-apply, read-only:** 31 tracks — **29 eligible / 2 ineligible / 0 archived**; the two
+  ineligible rows are `…029 Facing a Recurrence` and `…018 When Mood Is Low`, both with
+  `archived_at` still NULL (NOT archived, as designed); `…015 Living with Fear of Recurrence` still
+  eligible; and the catalogue `assembleCatalog()` now sees is **29** tracks, down from 31.
   **NO TYPES REGEN** — rows, not columns.
   **UNDO:** `UPDATE public.tracks SET classifier_eligible = true WHERE id IN
   ('0d030000-0000-4000-8000-000000000018','0d030000-0000-4000-8000-000000000029');`
