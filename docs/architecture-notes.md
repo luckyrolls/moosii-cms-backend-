@@ -1,8 +1,8 @@
 # Architecture notes (moved out of CLAUDE.md, 2026-09-15)
 
 Detail that used to live in `CLAUDE.md`. CLAUDE.md keeps the architecture, the invariants and
-the conventions; this file keeps the per-column rationale, the content-phase roadmap and parked
-work. Nothing here is a contract — `docs/api-contract.md` is canonical for delivered behaviour.
+the conventions; this file keeps the per-column rationale, the rules that lost the argument for an
+invariant slot, the content-phase roadmap and parked work. Nothing here is a contract — `docs/api-contract.md` is canonical for delivered behaviour.
 
 ## Data model detail
 
@@ -45,6 +45,51 @@ work. Nothing here is a contract — `docs/api-contract.md` is canonical for del
   tone|structure|length|card_positions) + `prompt_block_versions`; `content_size_profiles`
   (structured size); `voice_lint_rules` (AI-tell detection). `lessons` gained `band_rationale` +
   `safety_sensitive`.
+
+## The classifier's SINGLE DOOR, and `tracks.classifier_eligible` (2026-12-06)
+
+Recorded here rather than in `CLAUDE.md`: the invariant list is at its hard cap of 12, and this
+rule did not win a slot by argument — it is a trap worth writing down, not a thirteenth invariant.
+
+**The rule.** `assembleCatalog()` (`src/lib/classifyCatalog.ts`) is the ONE place the classifier
+learns which tracks exist. `renderCatalogForPrompt()` puts that catalogue in the user prompt, and
+`applyGate` (`src/routes/classifyUpdate.ts:155-165`) drops any proposal whose `track_id` is not in
+it — so a model that invents or remembers an id achieves nothing. **A track absent from that one
+query cannot be auto-added to anyone's plan by any classify path.** That makes the query the place
+to enforce "the classifier may not touch this", and the only place: a prompt instruction is a
+request, this is a filter.
+
+It has TWO exclusions, both final:
+- `archived_at IS NOT NULL` — invariant 6. Parent-invisible, so never an activation candidate.
+- `classifier_eligible = false` — **migration 143**, shared, `boolean NOT NULL DEFAULT true`, so
+  it is inert on every project until a row is set false. Applied on all three 2026-12-06.
+
+**Why a second flag instead of archiving.** Before 143 the only way to keep a track away from the
+classifier was to archive it, which also hides it from the CMS and the app and stops content being
+written for it. The two needs are not the same, and onward made the gap concrete: its demo
+catalogue carries *When Mood Is Low* and *Facing a Recurrence*, both of which must be fully
+authorable and fully visible while being unreachable by the classifier until a clinician signs the
+distress handling off. `classifier_eligible` says exactly that and nothing more: **a human may put
+someone on this track; the classifier may not.** It is not archival — published lessons still reach
+`mlp_item_pool`, and plans that already include the track are untouched (the flag is read at
+classification time, never at recompute).
+
+**What it deliberately does NOT do.** A human can still add either track by hand, through the CMS
+or `user_mlp_mods`. If "nobody may ever reach it" is ever the requirement, this is not the
+mechanism — that would be archival, or a `tracks`-level write gate (open question Q1 in
+`docs/FINDINGS-onward-freetext.md`).
+
+**The trap, and why the filter lives behind a helper.** Push deploys Render before a migration is
+applied, so the code must tolerate the column being absent. `loadCatalogTracks`
+(`src/lib/classifierEligibility.ts`, pure and unit-tested) retries UNFILTERED on `42703` /
+`PGRST204` and warns that every unarchived track is proposable until 143 lands on that project;
+any OTHER error throws. The narrowness matters — a permissions error or a dropped socket must not
+be read as "the column isn't there yet" and silently widen the catalogue. The wiring test asserts
+there is exactly **one** `.from("tracks")` in `classifyCatalog.ts`, because a second query is how
+the single door stops being single.
+
+**If you add a third exclusion,** add it to that same query. A filter applied anywhere else — in a
+prompt, in the route, in the CMS — is not the door.
 
 ## Image prompt history
 
