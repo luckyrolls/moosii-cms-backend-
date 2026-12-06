@@ -2222,6 +2222,47 @@ not caller role — one signal that collapses mode and privilege:
 the admin role) covers it only partially, so an app-mode caller may have no `user` row
 — that just means "not admin", a valid self-scoped caller.
 
+**PHYSICAL SYMPTOM — the self-reported symptom layer (2026-12-06, migration 144 + onward/009/010).**
+A SELF-REPORTED NEW OR CHANGED PHYSICAL SYMPTOM IS ITS OWN SIGNAL, extracted by the model
+(`physical_symptom { present, evidence_span }`) and acted on by code. Active only when the
+deployment's prompt `output_schema` **requires** `physical_symptom` — onward only; `null` on
+moosii and financial, where the response field is present and `null` (responses only grow).
+- **It NEVER routes to a track.** When `present` is true, **every** proposed enrichment for that
+  update is dropped — `applySymptomGate` (`src/classify/physicalSymptom.ts`), applied AFTER
+  `applyGate`, so only proposals that would otherwise have been activated are affected. Each
+  dropped one carries `applied: false, reason: "symptom_reported"` and is listed in the response as
+  `physical_symptom.suppressed_enrichments`. All-or-nothing: a symptom does not say WHICH track is
+  wrong. The hazard being closed is a symptom read as "they are frightened" and routed onto a worry
+  track.
+- **One fixed response**, from `symptom_responses` (`kind = 'self_reported'`, one row): it
+  **REPLACES the ack** and sits in precedence below a child's `emergency`, above `same_day` —
+  `safety > emergency > SYMPTOM > same_day > overwhelm/strain > routine > ack`. `responses[]` gains a
+  third `kind: "symptom"`, `level: "self_reported"`.
+- **Audited** in `symptom_detections` (migration 144, backend-only): shaped like
+  `distress_detections` minus `child_id`, plus `suppressed_track_ids` + `suppressed_reason` — the
+  only record of what did not reach the plan. A row is written when a symptom is reported **or** the
+  assessment was unreadable; never a silent "no symptom" row. A failed audit is logged loudly, never
+  thrown.
+- **Unreadable after the retries → `present: false` MARKED `parse_failed`.** Deliberately false, not
+  true: defaulting to true would tell someone to contact their care team about a symptom they never
+  reported, on a JSON glitch. Same shape as D11 (distress) and H-D9 (child health).
+
+**FAIL CLOSED on missing response copy — `503 response_copy_missing` (2026-12-06).** Before any AI
+call, `POST /classify-update` refuses when the active prompt's `output_schema` requires `distress`
+and any of the three `distress_responses` tiers is missing, or requires `physical_symptom` and the
+`symptom_responses` row is missing (`src/classify/responseReadiness.ts`). The message names every
+missing row at once. **Why:** `orderResponses` suppresses the ack on the DETECTED level but only
+emits an item when the copy LOADED — so a missing row means a safety-tier update shows the person
+**nothing**, recorded only as a console warning. Refusing costs no tokens and writes no
+`user_update_events` row. Scoped by what the prompt ASKS FOR, never by domain, which is what keeps
+it inert on moosii (requires `distress`, has all three rows) and financial (no active prompt).
+Child health is deliberately not covered — its own gate degrades to `null`, not to silence.
+
+**The user-prompt label is DOMAIN-AWARE (2026-12-06, no migration).** `updateLabelFor`
+(`src/lib/childModel.ts`): **moosii keeps `PARENT UPDATE` byte-identically** (pinned by a test — the
+live prompt is tuned against that exact wording), and domains with no child model get `UPDATE`. It
+was hardcoded, which was the one piece of parent language a prompt rewrite could not remove.
+
 **`child_id` is DOMAIN-SCOPED (2026-12-06, no migration).** It is **required on `moosii`**
 in both caller modes — same `400 invalid_request` with the same message `child_id is
 required` as before — and **not accepted on `financial` or `onward`**, which have no child
@@ -2307,11 +2348,21 @@ Body: {
     response: { message: string, resources: [ {label,value,kind} ] } | null,  // health_responses row for the band
     parse_failed: boolean         // unreadable after retries → band null, marked + audited
   } | null,
-  responses: [                    // ADDED (080–083): support responses in PRECEDENCE order (H-D7):
-    { kind: 'distress'|'health',  //   safety > emergency > same_day > overwhelm/strain > routine.
-      level: string,              //   Mixed updates carry BOTH. [] when none. The ack is separate
-      message: string,            //   (ack_message) and comes after these.
-      resources: [ {label,value,kind} ] }
+  physical_symptom: {             // ADDED (144 + onward/009/010) — PROVISIONAL. null unless the
+    present: boolean,             //   active prompt REQUIRES physical_symptom (onward only).
+    evidence_span: string,        //   verbatim substring, '' when present is false
+    parse_failed: boolean,        //   unreadable after retries → present FALSE, marked + audited
+    suppressed_enrichments: [     //   proposals the symptom gate DROPPED (never added to the plan)
+      { action, track_id, track_name, confidence, source_signal,
+        applied: false, reason: 'symptom_reported' }
+    ]
+  } | null,
+  responses: [                    // ADDED (080–083, extended 2026-12-06): support responses in
+    { kind: 'distress'|'health'   //   PRECEDENCE order (H-D7): safety > emergency > SYMPTOM >
+          |'symptom',             //   same_day > overwhelm/strain > routine. Mixed updates carry
+      level: string,              //   every one that applies. [] when none. The ack is separate
+      message: string,            //   (ack_message) and comes after these — and safety, emergency,
+      resources: [ {label,value,kind} ] }   //   same_day and SYMPTOM each REPLACE it.
   ],
   provenance: {
     model: string, prompt_version: string,

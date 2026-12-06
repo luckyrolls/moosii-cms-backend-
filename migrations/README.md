@@ -33,6 +33,8 @@ BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level 
 Moosii), so financial, onward and Moosii are level at 142.
 **143 is APPLIED ON ALL THREE** (2026-12-06, three separate goes in the order financial → onward →
 Moosii), so the three projects are level again at **143**.
+**144 is DRAFT on all three** (shared, rehearsed clean on each 2026-12-06) and needs **three
+separate goes** — financial → onward → Moosii.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -53,11 +55,11 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 143** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 and 143 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06)** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06) + 009 DRAFT + 010 DRAFT** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
-the PAID org and rebuilt from **000a + 000 + 001 only** — 002–008 are demo artefacts, and 005 in
+the PAID org and rebuilt from **000a + 000 + 001 only** — 002–010 are demo artefacts, and 005 in
 particular must never run on it (its PRE-CHECK pins `system_identifier = 7709921036448056681` for
 exactly that reason). The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
@@ -2348,6 +2350,62 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `ALTER TABLE public.tracks DROP COLUMN classifier_eligible;`
   **APPLY ORDER WAS: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
 
+- **144 — the self-reported physical-symptom layer: `symptom_responses` + `symptom_detections`** —
+  **DRAFT (pending apply), rehearsed clean on ALL THREE 2026-12-06.** SHARED
+  (`moosii|financial|onward`). ADDITIVE: two NEW tables and nothing else — no column on an existing
+  table, no trigger, no data, no change to any existing object.
+  **WHY** (Mark, 2026-12-06): onward's free text comes from adults living after cancer, and a
+  self-reported NEW or CHANGED physical symptom is its own signal — not distress, not child health.
+  The model extracts it; CODE acts: every proposed enrichment for that update is dropped
+  (`applySymptomGate`), and ONE fixed "contact your care team" response is shown, which REPLACES the
+  ack and sits below a child's emergency, above same_day.
+  **WHY A THIRD SIBLING rather than reuse** — all three alternatives were considered and rejected:
+  `health_responses` + a new band would drag the CHILD-health layer back on (it also needs
+  health_red_flags + health_urgency_rules and `child_health` in the prompt schema, and onward has
+  child health deliberately OFF); `distress_responses` + a new tier would put a physical symptom
+  inside the distress machinery, where `narrowDistress` exists precisely to strip symptom wording
+  OUT and `downgraded_from` + invariant 11's never-downgrade rule apply; `response_templates` + a new
+  key has no `resources`, no `is_provisional`, and `selectVariant` deliberately ROTATES variants so
+  acks don't repeat, while a fixed safety-adjacent response must be byte-identical every time.
+  **`symptom_responses`** (7 cols) mirrors `health_responses` field for field: `kind` UNIQUE with a
+  CHECK pinning it to `'self_reported'`, `message`, `resources jsonb DEFAULT '[]'`,
+  **`is_provisional` DEFAULT true** (invariant 11 — and 009 deliberately does NOT name the column, so
+  no future edit can seed clinical copy as signed off).
+  **`symptom_detections`** (11 cols) is `distress_detections` minus `child_id` (there is no child
+  here by construction), plus `suppressed_track_ids uuid[]` + `suppressed_reason` — the only record
+  of which proposals never reached the plan. Three semantic CHECKs: `row_is_notable`
+  (`present OR parse_failed` — never a silent "no symptom" row, the
+  `distress_detections_row_is_notable` analog), `reason_valid`, and `suppression_coherent`
+  (`(cardinality(suppressed_track_ids) = 0) = (suppressed_reason IS NULL)` — the audit may not say
+  "I dropped these" without saying why, nor claim a reason with nothing dropped). FK to
+  `user_update_events` ON DELETE CASCADE; 4 indexes.
+  **RLS: both tables RLS-ON with NO POLICY** — backend-only, like `distress_detections` and
+  `health_detections`. DELIBERATELY TIGHTER than `distress_responses`/`health_responses`, which
+  carry a signed-in read policy: the copy reaches the client inside the `/classify-update` response,
+  so nothing needs a direct read. The file also REVOKEs the default anon/authenticated table grants
+  Supabase hands every new table — moot under RLS-with-no-policy, but the repo's convention for
+  backend-only objects and defence in depth if a policy is ever added by mistake.
+  **PRE-CHECK:** domain in `moosii|financial|onward` (accepts onward — the 109–136 trap);
+  `user_update_events` present (the FK target); and if either table already exists it must already
+  have the expected column count, so a half-made table is caught instead of accepted.
+  **VERIFY:** both column counts; RLS on and **0 policies** on both; **anon and authenticated hold
+  NOTHING** (checked per privilege per table via `has_table_privilege`) while service_role can read
+  the copy and write the audit; both tables EMPTY (this file seeds nothing); all 5 semantic CHECKs
+  present AND validated by name; exactly 1 FK to `user_update_events` with `confdeltype='c'`; 4
+  named indexes.
+  **REHEARSALS (2026-12-06, COMMIT->ROLLBACK, psql exit 0 each, wrote nothing):** identical VERIFY
+  notice on financial, onward and Moosii — `144 VERIFY ok: symptom_responses (7 cols) +
+  symptom_detections (11 cols) created EMPTY; RLS on with 0 policies on both (backend-only); anon
+  and authenticated hold nothing, service_role reads the copy and writes the audit; 5 semantic CHECKs
+  validated; FK to user_update_events ON DELETE CASCADE; 4 indexes.`
+  **INERT ON APPLY.** Nothing changes until a project seeds the response row AND its active
+  `classify_update` prompt requires `physical_symptom` — neither is true anywhere today (measured
+  read-only on all three, 2026-12-06: financial and onward have NO active classify_update prompt at
+  all; Moosii's requires `distress` + `child_health` and NOT `physical_symptom`).
+  **TYPES REGEN REQUIRED after the MOOSII apply** (two new tables; `gen:types` reads Moosii).
+  **UNDO:** `DROP TABLE public.symptom_detections; DROP TABLE public.symptom_responses;`
+  **APPLY ORDER: financial -> onward -> Moosii, each on its own go.**
+
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
   first file to loosen a clinical gate.** One `INSERT … ON CONFLICT` into `app_settings`, one
@@ -2582,6 +2640,106 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **NO TYPES REGEN** — rows, not columns.
   **UNDO:** `UPDATE public.tracks SET classifier_eligible = true WHERE id IN
   ('0d030000-0000-4000-8000-000000000018','0d030000-0000-4000-8000-000000000029');`
+
+- **onward/009 — the provisional response copy: 3 distress rows + 1 symptom row** — **DRAFT
+  (pending apply), rehearsed onward 2026-12-06.** *** ONWARD ONLY ***. ADDITIVE: two
+  `INSERT … ON CONFLICT DO NOTHING`, four rows, no DDL, no parameters.
+  **WHY.** onward's `distress_responses` and `symptom_responses` are EMPTY, and the fail-closed
+  check refuses to run a prompt that asks for an assessment whose copy is missing. It refuses
+  because the alternative is SILENT: the ack is suppressed on the DETECTED level, but a response
+  item is only built when the copy row LOADED — so with these rows absent a **safety-tier update
+  would show the person nothing at all**. This file is a prerequisite for onward/010, whose
+  PRE-CHECK requires it.
+  **THE COPY IS MARK'S, VERBATIM (2026-12-06), and is NOT adapted from Moosii's.** Moosii's
+  resources are perinatal (Maternal Mental Health Hotline, Postpartum Support International) with no
+  onward reading, and its safety message names harm to a baby. The only thing carried over is
+  **988**, a general-population US crisis line. onward's resources are the American Cancer Society
+  helpline, the Cancer Support Community Helpline and 988.
+  **EVERY ROW `is_provisional = true`** — left to the column DEFAULT on purpose, so that no future
+  edit to this file can accidentally seed clinical copy as signed off (invariant 11).
+  **THE TEXT IS WRITTEN ONCE,** in a temp table, and BOTH the INSERT and the VERIFY read it from
+  there. So "VERIFY compares the stored value to the migration's own literal" holds by construction
+  rather than by a second transcription that could drift. The literals are DOLLAR-QUOTED
+  (`$m1$…$m1$`), so not one apostrophe is escaped and not one character is re-typed — "you're",
+  "don't", "can't", "you've" reach the database exactly as written. Verified against the brief
+  before rehearsing: safety 351 chars, overwhelm 334, strain 206, symptom 331, and all seven
+  resource labels/numbers byte-identical.
+  ⚠ **Deliberately as given, not to be tidied:** safety lists 988 TWICE (a `phone` entry and a
+  `text` entry) while overwhelm lists it once as "call or text"; and `symptom_responses.resources`
+  is **`[]`** — no tappable 911 entry.
+  **PRE-CHECK:** domain `onward`; `system_identifier = 7709921036448056681`; both tables present
+  (144 applied); and every existing row either absent or already EXACTLY this text — DIFFERENT text
+  REFUSES the run, naming which row and whether the message or the resources differ, because that
+  edit may well be the clinical owner's.
+  **VERIFY:** every stored `message` compared byte-for-byte and every `resources` compared by jsonb
+  equality to this file's literals, reporting each mismatch with lengths; exactly 3 distress rows and
+  all three tiers present; exactly 1 symptom row; **0 rows with `is_provisional = false`**; and the
+  symptom row's `resources` is exactly `[]`.
+  **REHEARSAL (onward, 2026-12-06, COMMIT->ROLLBACK, psql exit 0, wrote nothing)** — run with 144 in
+  the same transaction, since the tables do not exist on onward yet: `onward 009 PRE-CHECK ok: …
+  144 applied (both tables present); distress_responses holds 0 row(s) and symptom_responses 0
+  row(s), none of them differing from this file` -> `INSERT 0 3` + `INSERT 0 1` -> `onward 009
+  VERIFY ok: 3 distress rows (strain, overwhelm, safety) and 1 symptom row (self_reported); every
+  message and every resources value byte-identical to this file's own literals; all 4 rows
+  is_provisional = true; the symptom row's resources are [] as intended.`
+  **NO TYPES REGEN** — rows, not columns.
+  **UNDO:** `DELETE FROM public.distress_responses WHERE tier IN ('strain','overwhelm','safety');
+  DELETE FROM public.symptom_responses WHERE kind = 'self_reported';` (onward only).
+
+- **onward/010 — the `classify_update` prompt: free text goes LIVE on the demo** — **DRAFT (pending
+  apply), rehearsed onward 2026-12-06. CLASS: REVIEW REQUIRED** (clinical prompt).
+  *** ONWARD ONLY ***. One `INSERT` into `prompts`. **DELIBERATELY LAST of the whole fence** —
+  before it, `loadClassifyPromptRow` is a `.single()` on the active row and throws, so the route
+  cannot run on onward at all.
+  **ITS PRE-CHECK IS THE FENCE CHECK.** It RAISEs unless: all 3 `distress_responses` tiers AND the 1
+  `symptom_responses` row exist (onward/009 — else a safety-tier update shows nothing);
+  `tracks.classifier_eligible` exists (143); and **EXACTLY 2 tracks are `classifier_eligible = false`**
+  (onward/008). That last one matters because the moment an active prompt exists, every eligible
+  track is proposable — this is the last chance to assert the two HOLD tracks are still excluded.
+  It also refuses if an ACTIVE `classify_update` prompt already exists with DIFFERENT text, by md5,
+  rather than leaving two versions of a clinical prompt in play.
+  **THE PROMPT** is Mark's draft of 2026-12-06 with his four edits (safety vs fear-of-dying; the WHO
+  IS WRITING sentence; "I've lost weight without trying"; the distress/symptom boundary wording).
+  **10,343 chars, md5 `0b6370522fe8074ed3576da7ce858e66`, 0 carriage returns.** Three MANDATORY,
+  SEPARATE assessments per update: signals/proposals, distress, physical symptom.
+  **NO TAXONOMY IS IN THE TEXT** — the catalogue is injected per call by `renderCatalogForPrompt`
+  and hashed into `catalog_version`, so adding, renaming or excluding a track never needs a prompt
+  edit. **THE TWO HELD TRACKS ARE NOT NAMED**, and VERIFY asserts it: 143/008 exclude them
+  structurally, and naming them here would prime the model toward the exact thing being excluded.
+  **`child_health` is ABSENT from the output_schema**, which is what keeps the child-health layer OFF
+  (`schemaRequiresChildHealth`); **`physical_symptom` is REQUIRED**, which is what turns the symptom
+  gate, the care-team response and the audit ON.
+  **Model settings mirror Moosii's row EXACTLY** — `model`, `temperature`, `max_tokens` and `scope`
+  all NULL, so the provider comes from `CLASSIFY_WRITER` (default openai) rather than being pinned
+  here. Read read-only on Moosii 2026-12-06 to confirm.
+  **VERIFY:** exactly 1 active row; `system_message` byte-identical to this file's literal (md5 and
+  length reported on mismatch); **0 carriage returns** (the Windows code-page trap); `output_schema`
+  identical by jsonb equality AND spelled out — requires `distress`, requires `physical_symptom`,
+  mentions `child_health` NOWHERE; the four settings still NULL; no `children`/`baby`/`milestone`/
+  `caregiver`/`mum`/`mom`/`dad` framing anywhere; and `child`/`parent`/`patient` appearing EXACTLY
+  ONCE each, inside the sanctioned WHO IS WRITING sentence which is pinned verbatim.
+  ⚠ That last check earned its keep: a blanket word ban FAILED the first rehearsal, because Mark's
+  edit 2 deliberately uses "parent" and "patient" ("They may also be a parent, partner or employee;
+  that is context. Never treat them as someone caring for a patient."). The check was narrowed to
+  ban only words that could never be anything but misframing, and to pin the three legitimate ones
+  to their one sentence.
+  **REHEARSAL (onward, 2026-12-06, COMMIT->ROLLBACK, psql exit 0, wrote nothing)** — run with 144 and
+  onward/009 in the same transaction: `onward 010 PRE-CHECK ok: … all 3 distress_responses tiers and
+  the 1 symptom_responses row present (onward/009); tracks.classifier_eligible present (143) with
+  EXACTLY 2 tracks excluded (onward/008); active classify_update prompt absent; this file's
+  system_message md5 0b6370522fe8074ed3576da7ce858e66` -> `INSERT 0 1` -> `onward 010 VERIFY ok:
+  exactly 1 active classify_update prompt; system_message 10343 chars, md5
+  0b6370522fe8074ed3576da7ce858e66, 0 carriage returns, byte-identical to this file; output_schema
+  identical and REQUIRES distress + physical_symptom with NO child_health anywhere;
+  model/temperature/max_tokens/scope all NULL as on Moosii; no children/baby/milestone/caregiver
+  framing, and child/parent/patient appear exactly once each in the sanctioned WHO IS WRITING
+  sentence; neither excluded track is named.` Post-rehearsal, read-only: onward still has 0
+  classify_update prompt rows, 0 distress rows and neither symptom table.
+  ⚠ **CLINICAL:** every tier definition and threshold in this text is PROVISIONAL pending the
+  clinical owner (invariant 11), as is onward/009's copy. Record changes in
+  `docs/provisional-clinical-decisions.md`.
+  **NO TYPES REGEN** — a row, not a column.
+  **UNDO:** `DELETE FROM public.prompts WHERE prompt_type='classify_update';` (onward only).
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`

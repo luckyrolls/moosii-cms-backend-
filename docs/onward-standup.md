@@ -186,14 +186,24 @@ Built and pushed 2026-12-06, code first and the two data migrations held at the 
 | **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **APPLIED onward 2026-12-06** after Mark reviewed the SQL. `UPDATE 2`; onward's classifier catalogue is now **29 of 31** tracks. Neither track is archived. |
 | `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
 | **onward/007** seeds the three `followup_*` settings | **APPLIED onward 2026-12-06**; additive. |
+| **144** (shared) `symptom_responses` + `symptom_detections` | **DRAFT**, rehearsed clean on all three. Two new tables, RLS on with no policy (backend-only). Three separate goes. |
+| The symptom layer in code — gate, precedence, audit, fail-closed, domain-aware label | **BUILT.** `src/classify/physicalSymptom.ts` + `responseReadiness.ts` (both pure), `responsePrecedence.ts`, `resolve.ts`, `updateLabelFor`. 22 new tests. |
+| **onward/009** seeds the 3 distress rows + the 1 symptom row, all `is_provisional` | **DRAFT**, rehearsed. Mark's copy verbatim; VERIFY compares every stored value to the file's own literals. |
+| **onward/010** seeds the `classify_update` prompt + output_schema | **DRAFT, CLASS: REVIEW REQUIRED.** Rehearsed. Deliberately LAST: its PRE-CHECK is the whole-fence check. |
 
 **The guard is LIVE as of 2026-12-06.** `assembleCatalog()` on onward returns **29 of 31** tracks:
 *When Mood Is Low* and *Facing a Recurrence* are out, *Living with Fear of Recurrence* is in. So
 the hazard the guard was built for — the two held tracks entering the catalogue the moment a prompt
 row appears — is closed BEFORE any prompt row exists.
 
-**Not a prompt yet, on purpose.** No `classify_update` prompt row and no distress/health seed rows
-exist on onward, so the route still cannot run there at all today.
+**Still not a prompt, until onward/010 is applied.** onward has no active `classify_update` row, so
+`loadClassifyPromptRow` throws and the route cannot run there at all. 010 is the file that changes
+that, and it is deliberately last — its PRE-CHECK refuses unless the copy rows exist, the
+`classifier_eligible` column exists, and **exactly 2** tracks are excluded. Child health stays OFF,
+enforced by `child_health` being absent from the output_schema.
+
+**The first demo target is a CONSOLE DRY RUN** (`persist=false, apply=false`): no writes at all, so
+it is the safe way to read the first real outputs.
 
 **What the flag is NOT.** It is not archival: a flagged track stays visible in the CMS and the app,
 content can still be written for it, and **a human can still add it by hand**. If "nobody may ever

@@ -30,3 +30,6 @@ migrations/onward/006_grounding_max_chars.sql text eol=lf
 migrations/143_tracks_classifier_eligible.sql text eol=lf
 migrations/onward/007_followup_settings.sql text eol=lf
 migrations/onward/008_classifier_ineligible_tracks.sql text eol=lf
+migrations/144_symptom_responses_detections.sql text eol=lf
+migrations/onward/009_response_copy.sql text eol=lf
+migrations/onward/010_classify_update_prompt.sql text eol=lf

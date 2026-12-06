@@ -6,6 +6,7 @@ import {
   domainHasChildModel,
   decideChildScope,
   milestoneFactsAllowed,
+  updateLabelFor,
   type ChildScopeDecision,
 } from "../childModel";
 
@@ -148,5 +149,34 @@ test("child age is simply unknown without a child — no query, no warning", () 
   assert.ok(
     /if \(!childId\) return null;/.test(SRC),
     "a null child must short-circuit before the children query (a miss would log a false warning)",
+  );
+});
+
+// ---- the user-prompt label (2026-12-06) -----------------------------------------------------
+
+test("MOOSII'S LABEL IS PINNED: exactly \"PARENT UPDATE\", byte for byte", () => {
+  // The live classify_update prompt has been tuned against this exact wording. Changing it would
+  // silently change behaviour on the live catalogue, so this test exists to make that impossible
+  // to do by accident. If you are here because this failed, you did not mean to.
+  const label = updateLabelFor("moosii");
+  assert.equal(label, "PARENT UPDATE");
+  assert.equal(label.length, 13);
+  assert.equal(JSON.stringify(label), '"PARENT UPDATE"');
+});
+
+test("domains with no child model get the neutral label", () => {
+  assert.equal(updateLabelFor("financial"), "UPDATE");
+  assert.equal(updateLabelFor("onward"), "UPDATE");
+  // the label follows the child model, so the two can never disagree
+  for (const d of ["moosii", "financial", "onward"] as const) {
+    assert.equal(updateLabelFor(d) === "PARENT UPDATE", domainHasChildModel(d), d);
+  }
+});
+
+test("the route builds the label from the domain, never from a literal", () => {
+  assert.ok(SRC.includes("${updateLabelFor(DOMAIN)}:"), "the user prompt must use the helper");
+  assert.ok(
+    !SRC.includes("PARENT UPDATE"),
+    "the route must not hardcode PARENT UPDATE any more — childModel owns the label",
   );
 });

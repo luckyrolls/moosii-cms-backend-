@@ -15,8 +15,15 @@ import {
   type HealthBand, type HealthFlag, type HealthFinding, type HealthRule,
 } from "../classify/healthUrgency";
 import { narrowDistress } from "../classify/distressNarrowing";
+import {
+  SYMPTOM_KIND, applySymptomGate, parsePhysicalSymptom, SYMPTOM_GATE_REASON,
+  type PhysicalSymptomResult,
+} from "../classify/physicalSymptom";
+import {
+  decideResponseReadiness, schemaRequires, RESPONSE_COPY_MISSING, DISTRESS_COPY_TIERS,
+} from "../classify/responseReadiness";
 import { DOMAIN } from "../lib/domain";
-import { decideChildScope, milestoneFactsAllowed } from "../lib/childModel";
+import { decideChildScope, milestoneFactsAllowed, updateLabelFor } from "../lib/childModel";
 import { orderResponses, type ResponseItem } from "../classify/responsePrecedence";
 
 // The retry loop lives in src/classify/resolve.ts (unit-tested without the DB); re-exported here
@@ -141,8 +148,50 @@ async function loadHealthResponse(band: HealthBand): Promise<{ message: string; 
 }
 
 function schemaRequiresChildHealth(schema: Record<string, unknown>): boolean {
-  const req = (schema as { required?: unknown }).required;
-  return Array.isArray(req) && req.includes("child_health");
+  return schemaRequires(schema, "child_health");
+}
+
+async function loadSymptomResponse(): Promise<{ message: string; resources: unknown } | null> {
+  const { data, error } = await (db as any)            // eslint-disable-line @typescript-eslint/no-explicit-any
+    .from("symptom_responses").select("message, resources").eq("kind", SYMPTOM_KIND).maybeSingle();
+  if (error) { console.warn(`[classify_update] symptom_responses load failed: ${error.message}`); return null; }
+  if (!data)  { console.warn(`[classify_update] no symptom_responses row for kind=${SYMPTOM_KIND}`); return null; }
+  return { message: data.message, resources: data.resources };
+}
+
+// What response copy actually EXISTS, for the fail-closed check. Both reads tolerate a missing
+// TABLE (42P01 / PGRST205), which is every project's state before migration 144 — a missing table
+// is simply "the row is not there", and the readiness decision only complains when the active
+// prompt asks for that assessment.
+const COPY_TABLE_MISSING = ["42P01", "PGRST205"];
+async function loadResponseCopyInventory(): Promise<{ distressTiersPresent: string[]; symptomRowPresent: boolean }> {
+  const [dRes, sRes] = await Promise.all([
+    db.from("distress_responses").select("tier"),
+    (db as any).from("symptom_responses").select("kind").eq("kind", SYMPTOM_KIND).maybeSingle(),  // eslint-disable-line @typescript-eslint/no-explicit-any
+  ]);
+  if (dRes.error && !COPY_TABLE_MISSING.includes(dRes.error.code ?? "")) {
+    throw new Error(`Failed to read distress_responses: ${dRes.error.message}`);
+  }
+  if (sRes.error && !COPY_TABLE_MISSING.includes(sRes.error.code ?? "")) {
+    throw new Error(`Failed to read symptom_responses: ${sRes.error.message}`);
+  }
+  return {
+    distressTiersPresent: (dRes.data ?? []).map((r: { tier: string }) => r.tier),
+    symptomRowPresent: !!sRes.data,
+  };
+}
+
+/** Thrown by the fail-closed readiness check, BEFORE any AI call. Carries the HTTP shape so the
+ *  route can answer `503 response_copy_missing` without string-matching a message. */
+export class ResponseCopyMissingError extends Error {
+  readonly code = RESPONSE_COPY_MISSING;
+  readonly status = 503;
+  readonly missing: string[];
+  constructor(message: string, missing: string[]) {
+    super(message);
+    this.name = "ResponseCopyMissingError";
+    this.missing = missing;
+  }
 }
 
 export type Enrichment = {
@@ -324,15 +373,33 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
   const correlationId = randomUUID();
 
   {
-    const [promptRow, catalog, healthLoaded, childAge] = await Promise.all([
+    const [promptRow, catalog, healthLoaded, childAge, copyInventory] = await Promise.all([
       loadClassifyPromptRow(), assembleCatalog(), loadHealthContext(), loadChildAgeMonths(child_id),
+      loadResponseCopyInventory(),
     ]);
     // Child health runs only when BOTH the prompt asks for it (083) and the vocabulary exists (080–082).
     const health = healthLoaded && schemaRequiresChildHealth(promptRow.output_schema) ? healthLoaded : null;
+    const expectSymptom = schemaRequires(promptRow.output_schema, "physical_symptom");
+
+    // FAIL CLOSED, BEFORE THE AI CALL (Mark, 2026-12-06). A prompt that asks for a safety-adjacent
+    // assessment may not run without the copy that assessment needs: `orderResponses` suppresses
+    // the ack on the DETECTED level but only emits an item when the copy LOADED, so a missing row
+    // means a safety-tier update shows the person NOTHING. Refusing here costs no tokens and
+    // writes no user_update_events row.
+    const readiness = decideResponseReadiness({
+      requiresDistress: schemaRequires(promptRow.output_schema, "distress"),
+      requiresPhysicalSymptom: expectSymptom,
+      distressTiersPresent: copyInventory.distressTiersPresent,
+      symptomRowPresent: copyInventory.symptomRowPresent,
+    });
+    if (!readiness.ok) {
+      console.error(`[classify_update] REFUSED before any AI call: ${readiness.message}`);
+      throw new ResponseCopyMissingError(readiness.message, readiness.missing);
+    }
     const userPrompt =
       `${renderCatalogForPrompt(catalog)}\n\n` +
       (health ? `${renderHealthFlagsForPrompt(health.flags)}\n\n` : "") +
-      `PARENT UPDATE:\n"""${raw_text.trim()}"""\n\n` +
+      `${updateLabelFor(DOMAIN)}:\n"""${raw_text.trim()}"""\n\n` +
       `Classify this update against the catalog above.`;
 
     const provider = resolveProvider();
@@ -351,7 +418,7 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
           ...(promptRow.max_tokens != null && { maxTokens: promptRow.max_tokens }),
         }),
         3,
-        { expectChildHealth: !!health },
+        { expectChildHealth: !!health, expectPhysicalSymptom: expectSymptom },
       );
 
     await logAiCall({
@@ -366,7 +433,23 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
       notes:             `catalog_version=${catalog.catalog_version}, health_rules_version=${health?.rulesVersion ?? "-"}, persist=${persist}, apply=${apply}, attempts=${attempts}`,
     });
 
-    const { relevant, signals, proposed_enrichments } = applyGate(out, catalog);
+    const gated = applyGate(out, catalog);
+    const { relevant, signals } = gated;
+
+    // PHYSICAL SYMPTOM (onward free text, 2026-12-06) — extraction from the model, consequences
+    // from code. Applied AFTER applyGate, so the dropped list contains only proposals that would
+    // otherwise have been activated (the floor and the catalogue check have already run).
+    const symptom: PhysicalSymptomResult = parsePhysicalSymptom(out.physical_symptom, expectSymptom);
+    const symptomGate = applySymptomGate(gated.proposed_enrichments, symptom.present);
+    const proposed_enrichments = symptomGate.kept;
+    const symptom_suppressed_enrichments = symptomGate.dropped;
+    if (symptomGate.fired) {
+      console.warn(
+        `[classify_update] symptom gate: dropped ${symptomGate.dropped.length} proposal(s) ` +
+          `(${symptomGate.dropped.map((d) => d.track_id).join(", ")}) because a self-reported ` +
+          `physical symptom was extracted — reason=${SYMPTOM_GATE_REASON}`,
+      );
+    }
 
     // Resolve milestone facts from the gated signals ONCE (the type + polarity
     // gates live inside resolveMilestoneFacts). Used both by apply (to WRITE
@@ -426,12 +509,16 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
       downgraded_from: narrowed.downgraded_from,
     };
 
-    // PRECEDENCE (H-D7): safety > emergency > same_day > overwhelm/strain > routine > ack.
+    // PRECEDENCE (H-D7, extended 2026-12-06):
+    // safety > emergency > symptom > same_day > overwhelm/strain > routine > ack.
+    const symptomResponse = symptom.present ? await loadSymptomResponse() : null;
     const order = orderResponses({
       distressTier,
       distressResponse: distress.response,
       healthBand: childHealthResult?.band ?? null,
       healthResponse: childHealthResult?.response ?? null,
+      symptomPresent: symptom.present,
+      symptomResponse,
     });
     const responses: ResponseItem[] = order.responses;
 
@@ -499,6 +586,24 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
           correlation_id: correlationId,
         });
         if (hdErr) console.error(`[classify_update] HEALTH AUDIT WRITE FAILED (band=${childHealthResult.band}, parse_failed=${childHealthResult.parse_failed}, event=${eventId}): ${hdErr.message}`);
+      }
+      // Symptom audit: a reported symptom, or an unreadable assessment. Never a silent
+      // "no symptom" row, and never silent about the proposals the gate dropped —
+      // suppressed_track_ids is the record of what did NOT reach the person's plan.
+      // Logged LOUDLY on failure but never throws, the same contract as the two above.
+      if (eventId && expectSymptom && (symptom.present || symptom.parse_failed)) {
+        const { error: sdErr } = await (db as any)          // eslint-disable-line @typescript-eslint/no-explicit-any
+          .from("symptom_detections").insert({
+            event_id: eventId, user_id,
+            kind: SYMPTOM_KIND,
+            present: symptom.present,
+            evidence_span: symptom.evidence_span,
+            suppressed_track_ids: symptom_suppressed_enrichments.map((e) => e.track_id),
+            suppressed_reason: symptomGate.fired ? SYMPTOM_GATE_REASON : null,
+            parse_failed: symptom.parse_failed,
+            correlation_id: correlationId,
+          });
+        if (sdErr) console.error(`[classify_update] SYMPTOM AUDIT WRITE FAILED (present=${symptom.present}, parse_failed=${symptom.parse_failed}, suppressed=${symptom_suppressed_enrichments.length}, event=${eventId}): ${sdErr.message}`);
       }
     }
 
@@ -575,6 +680,12 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
       distress,
       // CHILD HEALTH (080–083) — PROVISIONAL. null when not configured on this project/prompt.
       child_health: childHealthResult,
+      // PHYSICAL SYMPTOM (2026-12-06) — PROVISIONAL, onward free text. null when the active
+      // prompt does not ask for it (moosii, financial). `present` NEVER routes to a track:
+      // suppressed_enrichments lists what the gate dropped, each with reason 'symptom_reported'.
+      physical_symptom: expectSymptom
+        ? { ...symptom, suppressed_enrichments: symptom_suppressed_enrichments }
+        : null,
       // Parent-facing support responses in precedence order (H-D7). [] when none.
       responses,
       provenance: {
@@ -615,6 +726,13 @@ router.post("/", async (req: Request, res: Response): Promise<void> => {
     const out = await classifyUpdate(scope.value);
     res.json(out);
   } catch (e) {
+    // The fail-closed refusal is a CONFIGURATION fault, not a classification failure: 503 with its
+    // own code, so a caller can tell "this deployment is not seeded" from "the AI call went wrong".
+    // No AI call was made and no event row was written when this is thrown.
+    if (e instanceof ResponseCopyMissingError) {
+      apiError(res, e.status, e.code, e.message);
+      return;
+    }
     apiError(res, 500, "classify_failed", e instanceof Error ? e.message : String(e));
   }
 });

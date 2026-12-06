@@ -68,3 +68,16 @@ export function decideChildScope(input: { domain: Domain; childId: unknown }): C
 export function milestoneFactsAllowed(childId: string | null | undefined): boolean {
   return typeof childId === "string" && childId.length > 0;
 }
+
+/** The label that introduces the person's own words in the classifier's USER prompt.
+ *
+ *  It was hardcoded `PARENT UPDATE` at `src/routes/classifyUpdate.ts`, which meant the words
+ *  "PARENT UPDATE" reached the model on onward no matter what the system_message said — the one
+ *  piece of child/parent language a prompt rewrite could not remove.
+ *
+ *  **Moosii's string must stay byte-identical.** It is part of a prompt that has been tuned against
+ *  this exact wording, and changing it would silently change behaviour on the live catalogue. A
+ *  test pins it. Domains with no child in their model get the neutral label instead. */
+export function updateLabelFor(domain: Domain): string {
+  return domainHasChildModel(domain) ? "PARENT UPDATE" : "UPDATE";
+}
