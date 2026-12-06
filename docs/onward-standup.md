@@ -1,5 +1,22 @@
 # Onward stand-up (slice 1: authoring only)
 
+> ## ⚠ THIS ONWARD PROJECT IS A **DEMO** DATABASE (Mark, 2026-12-05)
+>
+> The project these steps built — ref **`kgidcpuvsktqwwrzyvne`**, system_identifier
+> **7709921036448056681**, free Supabase org — is **demo-only**. Mark approves and publishes its
+> content himself; nobody else sees it. **It is wiped, never promoted.**
+>
+> **The real pilot database is a different project**, created fresh later in the **PAID** org and
+> rebuilt from **`000a` + `000` + `001` only**, with **D1 intact** (nobody can clinically approve
+> or publish). Everything from **002 onward is a demo artefact** — the generation seed, the 29 demo
+> tracks, the `activity_set` row, and above all **005**, which hands Mark `can_approve_clinical`
+> and `can_publish`. 005's PRE-CHECK pins that exact `system_identifier`, so it physically cannot
+> run on the pilot project, financial or Moosii.
+>
+> `migrations/onward/005_demo_mode.sql` records the fact in the database itself
+> (`app_settings.demo_mode = 'true'`), so it survives any doc, dashboard or conversation. See
+> "Demo mode" below for the two pieces of code that are PROPOSED, not built.
+
 `onward` (life after cancer) is the third deployment: its own Supabase project `moosii-onward`, its
 own Render backend, its own CMS. Slice 1 is authoring only: no app, no reader, no MLP, and
 **generation off** (D4: no provider keys and no prompt rows). Background and evidence:
@@ -64,6 +81,88 @@ the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onwa
 - Publishing — D1 is unchanged. Generation produces *candidate* content; nothing on onward is
   publishable through the backend and nobody holds `can_publish` or `can_approve_clinical`.
 
+## Demo mode (2026-12-05) — and two pieces of code PROPOSED, not built
+
+`migrations/onward/005_demo_mode.sql` (DRAFT, CLASS: REVIEW REQUIRED) does two things: it writes
+`app_settings.demo_mode = 'true'`, and it gives Mark's one super_admin row
+`can_approve_clinical = true` and `can_publish = true` — the exact two flags onward/001 set to
+FALSE under D1. Full rationale, PRE-CHECK and VERIFY: the 005 entry in `migrations/README.md`.
+
+After it is applied, on this project only: clinical approve becomes available, and a fully approved
+lesson can be published (126's other preconditions still apply — every card approved, no pending
+quiz question, not archived, an approved image where 129 requires one). A published lesson is still
+**edit-blocked** (137, D2): demo mode does not touch that.
+
+### (a) PROPOSED — a boot check that refuses to start when D1 has silently lapsed
+
+The hazard is the pilot database, not this one. 001's VERIFY asserts "0 clinical approvers and 0
+publishers" **at apply time**, and nothing re-checks it afterwards. If someone grants `can_publish`
+on the pilot project by hand — SQL editor, a stray copy of 005, a dump restored from here — D1
+fails silently and the first anyone knows is a published lesson.
+
+Shape (mirrors `assertDomainMatchesDatabase`, `src/lib/domainCheck.ts`, and would sit beside it in
+`start()` in `src/index.ts`, i.e. BEFORE `app.listen`):
+
+- Runs only when `DOMAIN === 'onward'`. On moosii and financial, approvers are legitimate and
+  `demo_mode` is absent, so the check must never fire there.
+- Reads `app_settings.demo_mode` and counts `public."user"` rows with `can_approve_clinical` or
+  `can_publish`.
+- **FATAL exit** when `demo_mode` is anything other than exactly `'true'` AND that count > 0, with
+  a message naming the count and both exits: seed demo mode deliberately, or revoke the
+  capability. Anything other than the exact word `'true'` counts as absent, which fails safe — a
+  typo'd value refuses the boot rather than quietly licensing a publisher.
+- Starts normally when `demo_mode = 'true'` (this project) or when the count is 0 (D1 holding).
+- **Tolerates the old schema**, like every other boot check (CLAUDE.md "Migration first, then
+  code"): a database with no `demo_mode` row and no approvers is the D1 case and boots.
+
+Cost: one extra read at boot on one deployment. It is the only thing that would make 001's
+assertion continuous rather than a one-off.
+
+### (b) PROPOSED — a visible DEMO banner in the CMS, keyed off `demo_mode`
+
+**The CMS cannot read the row directly.** `app_settings` has RLS ON with **zero policies** on
+onward (checked read-only, 2026-12-06), so the anon/authenticated client gets nothing — correct,
+and not worth changing for a banner. The flag has to arrive through the backend.
+
+Cheapest door: **`GET /version`**, which is unauthenticated, already carries `domain`, and which
+the CMS already reads at bootstrap to refuse a backend whose domain differs from its build
+(`src/index.ts:54-57`). Adding `demo_mode: boolean` there is additive (API conventions: app-facing
+shapes only grow), needs no new route, no auth and no RLS change. `/version` currently touches no
+database at all, so the value would be read once at boot and cached beside `DOMAIN` rather than
+read per request.
+
+The CMS side is a moosii-cms seat task, not this one: a persistent banner — "DEMO DATABASE — this
+content is not clinical, and this project will be wiped" — on every screen, not a dismissible
+toast, since its whole purpose is to be visible at the moment someone clicks Publish.
+
+## Render cold start: these services DO spin down (measured 2026-12-06)
+
+A `GET /version` that took 22 s from cold was reproduced and measured. It is **Render**, not
+Supabase:
+
+| Request | First hit | Immediately after |
+|---|---|---|
+| onward `/version` | **22.23 s** TTFB | 0.088 s |
+| financial `/version` | **22.22 s** TTFB | 0.12 s |
+| Moosii `/version` | 0.17 s (in daily use, never idle) | — |
+
+- `/version` reads **no database** — `getVersionInfo()` is env vars plus a module-level cache, and
+  `DOMAIN` is a constant (`src/lib/version.ts`, `src/index.ts:57`). So nothing in the request path
+  can wait on Supabase.
+- TLS completed in 0.067 s on the slow request, so the 22 s is the Render origin waiting for the
+  app process, not DNS, TLS or the network.
+- **financial settles it**: its Supabase project is in the PAID org and does not pause, yet it
+  showed the same 22.2 s. Two different Supabase projects, one shared signature.
+- A paused Supabase project could not produce this at all: the boot check would fail to read
+  `app_settings` and the process would **exit** (`src/lib/domainCheck.ts`), so the answer would be
+  a 502 or a timeout, not a 200 carrying `domain: "onward"`. onward's Supabase REST answered in
+  0.08–0.21 s during the test — awake.
+- ⚠ **So the onward and financial services behave like Render's free, spin-down tier**, which
+  CLAUDE.md's Stack section explicitly rules out ("must stay warm, not the free spin-down tier,
+  because in-process jobs would be orphaned on sleep"), and which step 13 above assumes is Starter.
+  A long content or image job on either service can be killed mid-run once inbound requests stop.
+  Worth checking the instance type on both Render services. Not a code issue, and not changed here.
+
 ## Free-tier project (decided 2026-12-02)
 
 `moosii-onward` lives in its own **free** Supabase org, not the paid Moosii org. That's acceptable
@@ -74,8 +173,11 @@ for slice 1 (one author, draft content, no consumers), with two known costs:
 - **No backups.** Anything authored on onward exists only in that project. If losing it would
   matter, take a manual `pg_dump` (schema + data) of onward before stepping away for long.
 
-**Move the project to the paid org before a clinician approves real content on onward, or before
-any reader or app points at it.**
+~~**Move the project to the paid org before a clinician approves real content on onward, or before
+any reader or app points at it.**~~ **SUPERSEDED 2026-12-05: this project is not moved, it is
+wiped.** The pilot database is a NEW project in the paid org (see the banner at the top), rebuilt
+from `000a` + `000` + `001`. Nothing authored here is migrated — it is demo content, and Mark
+publishes it himself under demo mode.
 
 ## Live stack (2026-12-04)
 

@@ -51,8 +51,13 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05)** — 004 is the `activity_set` prompt row, so onward can generate on an activity
-track. The project is
+(2026-12-05) + 005 DRAFT (pending apply)** — 004 is the `activity_set` prompt row, so onward can
+generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
+is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
+demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
+the PAID org and rebuilt from **000a + 000 + 001 only** — 002–005 are demo artefacts, and 005 in
+particular must never run on it (its PRE-CHECK pins `system_identifier = 7709921036448056681` for
+exactly that reason). The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
 (`docs/onward-standup.md` step 17), 002 has seeded the generation catalogue, the Render keys are
 set (stand-up step 20 DONE 2026-12-04 — `OPENAI_API_KEY`, `GEMINI_API_KEY`,
@@ -2260,6 +2265,61 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **NO TYPES REGEN** — no column or table change.
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
   else is written.
+
+- **onward/005 — demo mode + Mark's approve/publish** — **DRAFT (pending apply), rehearsed onward
+  2026-12-06.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
+  first file to loosen a clinical gate.** One `INSERT … ON CONFLICT` into `app_settings`, one
+  `ADD CONSTRAINT`, one `COMMENT`, and an `UPDATE` of TWO columns on ONE `public."user"` row.
+  **WHY (Mark, 2026-12-05).** The current onward project (ref `kgidcpuvsktqwwrzyvne`, free org) is
+  **demo-only**; Mark approves and publishes the demo content himself. The real pilot database is
+  created fresh later with **D1 intact** and is rebuilt from 000a + 000 + 001 in the paid org. This
+  project is wiped, never promoted — so the capability cannot leak into the pilot by already being
+  there.
+  **WHAT GOVERNS `app_settings` KEYS — NOTHING DOES** (answered from the live catalog, onward
+  2026-12-06). The table carries `app_settings_pkey PRIMARY KEY (key)` and four per-key VALUE
+  checks, every one shaped `key <> '<name>' OR value <matches>`: `app_settings_domain_valid`,
+  `app_settings_grounding_max_chars_valid`, `app_settings_followup_positive`,
+  `app_settings_followup_bonus_valid`. There is **no key whitelist**, so a new key needs no
+  constraint change. 005 nevertheless adds `app_settings_demo_mode_valid`
+  (`key <> 'demo_mode' OR value IN ('true','false')`) in the same house shape 110 and 113 used for
+  their keys — ⚠ **a judgement call**: it makes "demo_mode is the word true or false" structural
+  (CLAUDE.md invariant 3) and is provably INERT on financial and Moosii (neither has a demo_mode
+  row), but it is the one line that puts a constraint on onward which the other two projects lack.
+  Strike it in review and nothing else in the file changes.
+  **D1 AFTER THIS FILE.** onward/001's VERIFY asserts "0 clinical approvers and 0 publishers" on
+  this project. 005 deliberately breaks that assertion, by decision, on THIS database only. The
+  two files disagree on purpose; a boot check that makes the disagreement loud rather than silent
+  is PROPOSED, not built (see `docs/onward-standup.md`).
+  **NOT TOUCHED:** `role` (already super_admin), `can_review_editorial` (already true — VERIFY
+  asserts it did not move), 137's published-content edit block (D2 still applies: a published
+  lesson is still edit-locked on onward), `is_test_account` (deliberately kept out of the SET list,
+  so 127's `BEFORE UPDATE OF is_test_account` trigger never fires), and every other row anywhere.
+  **THE UID IS NEVER COMMITTED OR PRINTED.** Passed as `-v mark_uid=<uid>`, as in 001. ⚠ Unlike
+  001, which used `SELECT set_config(...)` and therefore **echoed the uid to stdout**, 005 carries
+  it through a temp table and loads it in a `DO` block, so no run of this file prints it. (psql does
+  not interpolate variables inside dollar-quoted text, which is why it is two steps.)
+  **PRE-CHECK — four refusals.** `app_settings.domain = 'onward'`; **this exact project** by
+  `pg_control_system().system_identifier = 7709921036448056681` (a domain row can be edited, a
+  system identifier cannot — this is what stops a financial or Moosii connection string); exactly
+  ONE super_admin **and it is the uid passed in**; ZERO non-admin users (a real app parent here
+  would mean it is not a demo any more).
+  **VERIFY.** `demo_mode = 'true'` and the CHECK present and validated; the `domain` row untouched
+  and no other setting's value moved, row count +1 exactly; **exactly one clinical approver and
+  exactly one publisher, and every such row is that uid** (`bool_and(id = v_uid)` — note
+  `min(uuid)` does not exist in PostgreSQL); `role` and `can_review_editorial` unchanged against a
+  pre-write fingerprint; no other user row changed, none added or removed.
+  **REHEARSAL (onward, 2026-12-06, COMMIT→ROLLBACK, psql exit 0, provably wrote nothing):**
+  `onward 005 PRE-CHECK ok: domain=onward, system_identifier=7709921036448056681, 1 super_admin
+  (the uid passed in), 0 non-admin users; 1 user row(s) and 1 app_settings row(s) fingerprinted` →
+  `INSERT 0 1` + `UPDATE 1` → `onward 005 VERIFY ok: demo_mode = true (value CHECK present and
+  validated, domain row untouched); exactly 1 clinical approver and 1 publisher, both the uid
+  passed in; role still super_admin and can_review_editorial unchanged; no other user row and no
+  other setting moved` → `ROLLBACK`. Post-rehearsal read-only: `app_settings` still 1 row, 0
+  demo_mode rows, 0 clinical approvers, 0 publishers, constraint absent.
+  **NO TYPES REGEN** — no column or table change (`app_settings` gains a ROW, not a column).
+  **UNDO:** `UPDATE public."user" SET can_approve_clinical = false, can_publish = false WHERE id =
+  '<uid>'; DELETE FROM public.app_settings WHERE key = 'demo_mode'; ALTER TABLE
+  public.app_settings DROP CONSTRAINT app_settings_demo_mode_valid;` (onward only).
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
