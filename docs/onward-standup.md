@@ -94,13 +94,14 @@ onward/001 set to FALSE under D1. Full rationale, PRE-CHECK, VERIFY and the appl
 entry in `migrations/README.md`.
 
 **Live state after the apply** (read-only, 2026-12-06): `app_settings` = `demo_mode true` +
-`domain onward` + `grounding_max_chars 30000` (the last from `migrations/onward/006`); one user
+`domain onward` + `grounding_max_chars 30000` (from `migrations/onward/006`) + `followup_max_asks
+2` + `followup_grace_days 14` + `followup_verified_bonus 5` (from `onward/007`); one user
 row, super_admin, editorial + clinical + publish all true; and content untouched — 23 lessons,
 **0 published**, 1 content_approvals row.
 
 ⚠ **`followup_max_asks`, `followup_grace_days` and `followup_verified_bonus`** (migration 113's
-row-seeds, which a schema dump could not carry) are seeded by **`migrations/onward/007`** — DRAFT,
-rehearsed 2026-12-06, pending apply. They were deliberately not bundled into 006. Without them the
+row-seeds, which a schema dump could not carry) are seeded by **`migrations/onward/007`** — **APPLIED
+2026-12-06** (Mark's go; rehearsed the same day). They were deliberately not bundled into 006. Without them the
 breakage is SILENT twice over: `activity_followup_limits()` returns `(NULL, NULL)` so
 `user_activity_followups_due` is permanently EMPTY (no follow-up is ever asked), and
 `resolve_activity_followups()` reads the bonus as NULL, which `activity_award`'s
@@ -184,7 +185,7 @@ Built and pushed 2026-12-06, code first and the two data migrations held at the 
 | `assembleCatalog()` filters on it — the SINGLE DOOR | **BUILT.** `src/lib/classifierEligibility.ts` (pure) + the one `tracks` query in `src/lib/classifyCatalog.ts`. Tolerates the old schema: on `42703`/`PGRST204` it loads the catalogue UNFILTERED and warns loudly, per "code tolerates the old schema". |
 | **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **DRAFT, CLASS: REVIEW REQUIRED** (it UPDATEs existing rows). Rehearsed with 143 in the same rolled-back transaction. |
 | `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
-| **onward/007** seeds the three `followup_*` settings | **DRAFT**, rehearsed; additive. |
+| **onward/007** seeds the three `followup_*` settings | **APPLIED onward 2026-12-06**; additive. |
 
 **Not a prompt yet, on purpose.** No `classify_update` prompt row and no distress/health seed rows
 exist on onward, so the route cannot run there at all today. The guard lands FIRST precisely

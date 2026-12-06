@@ -53,7 +53,7 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 DRAFT + 008 DRAFT** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 DRAFT** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
@@ -2432,8 +2432,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **NO TYPES REGEN** — a ROW, not a column.
   **UNDO:** `DELETE FROM public.app_settings WHERE key = 'grounding_max_chars';` (onward only).
 
-- **onward/007 — seed the three activity-follow-up settings** — **DRAFT (pending apply),
-  rehearsed onward 2026-12-06.** *** ONWARD ONLY ***. ADDITIVE: one `INSERT … ON CONFLICT DO
+- **onward/007 — seed the three activity-follow-up settings** — **APPLIED onward (2026-12-06,
+  Mark's go), rehearsed the same day.** *** ONWARD ONLY ***. ADDITIVE: one `INSERT … ON CONFLICT DO
   NOTHING` of THREE `app_settings` rows. No DDL, no UPDATE, no DELETE, no parameters.
   **WHY.** Migration 113 seeded `followup_max_asks = 2`, `followup_grace_days = 14`,
   `followup_verified_bonus = 5` as ROWS; onward was built from a SCHEMA dump, which carries
@@ -2463,6 +2463,20 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   followup_grace_days=14, followup_verified_bonus=5; activity_followup_limits() returns (2, 14) so
   user_activity_followups_due can match rows; no pre-existing row changed value; app_settings went
   from 3 to 6 row(s)` -> `ROLLBACK`.
+  **APPLIED (onward, 2026-12-06, Mark's go).** Identity confirmed read-only first: user
+  `postgres`, system_identifier 7709921036448056681, PG 17.12, `domain = onward`,
+  `app_settings` 3 rows; the working-tree file byte-identical to the commit (`git diff HEAD`
+  empty, 151 lines, 0 CR). Verbatim: `onward 007 PRE-CHECK ok: domain=onward,
+  system_identifier=7709921036448056681, both of 113's value CHECKs present and validated, 0 of
+  the 3 follow-up row(s) already present with the wanted value, 3 app_settings row(s) now` ->
+  `INSERT 0 3` -> `onward 007 VERIFY ok: followup_max_asks=2, followup_grace_days=14,
+  followup_verified_bonus=5; activity_followup_limits() returns (2, 14) so
+  user_activity_followups_due can match rows; no pre-existing row changed value; app_settings went
+  from 3 to 6 row(s)` -> `COMMIT`, psql exit 0.
+  **Post-apply, read-only:** `app_settings` 6 rows — `demo_mode true`, `domain onward` (still
+  2026-12-04, untouched), `followup_grace_days 14`, `followup_max_asks 2`,
+  `followup_verified_bonus 5`, `grounding_max_chars 30000`; `activity_followup_limits()` returns
+  `(2, 14)`. `tracks` still 31 rows with 0 ineligible (143 is not applied here yet).
   **NO TYPES REGEN** — rows, not columns.
   **UNDO:** `DELETE FROM public.app_settings WHERE key IN ('followup_max_asks',
   'followup_grace_days','followup_verified_bonus');` (onward only).
