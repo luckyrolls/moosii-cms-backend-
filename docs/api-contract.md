@@ -58,7 +58,7 @@ generation have been ported and are delivered.
 - **Health check — DELIVERED:** `GET /health → 200 { status: "ok" }`, **no
   auth**. Use for a "backend reachable?" indicator (the two halves deploy
   separately).
-- **Version — DELIVERED:** `GET /version → 200 { commit, short, branch, source, domain }`,
+- **Version — DELIVERED:** `GET /version → 200 { commit, short, branch, source, domain, demo_mode }`,
   **no auth**. Reports the commit the running instance is on — `source:"render"`
   (from `RENDER_GIT_COMMIT`) in prod, `source:"git"` locally. Answers "what's
   deployed?" without opening the Render dashboard.
@@ -77,6 +77,24 @@ generation have been ported and are delivered.
   rows; every generation job fails cleanly). No age axis (`src/lib/ageAxis.ts`, D5); published
   content is edit-BLOCKED like financial (137). Facts and demo routes 404 there, as on Moosii.
   Stand-up: `docs/onward-standup.md`.
+- **Demo mode — DELIVERED (2026-12-06):** `demo_mode: boolean` on `GET /version`, from
+  `app_settings.demo_mode` (`migrations/onward/005_demo_mode.sql`). **Additive** — every existing
+  field keeps its meaning. `true` means this database is a DEMO whose content is approved and
+  published by its own operator rather than by a clinician; absent/`false` means a real deployment.
+  **Read ONCE at boot** and cached for the process (`src/lib/demoMode.ts`), so `/version` still
+  does no database work — it is the CMS's bootstrap call and the "what's deployed?" curl.
+  **Only the exact string `'true'` counts**: `'TRUE'`, `'1'`, `'yes'` and `' true '` all read as
+  NOT demo, which fails safe, and the database constrains the column to `'true'|'false'` anyway
+  (`app_settings_demo_mode_valid`). The CMS is expected to key a persistent DEMO banner off this —
+  it cannot read the row itself, because `app_settings` is RLS-on with **zero policies**, so the
+  backend is the only door.
+  **Paired boot gate, `onward` ONLY:** the same boot read refuses to start (exit 1) when
+  `demo_mode` is not exactly `'true'` AND any user holds `can_approve_clinical` or `can_publish`.
+  onward/001's VERIFY asserted "0 clinical approvers and 0 publishers" (decision D1) at APPLY time
+  only; this makes it continuous, so a capability granted by hand afterwards cannot go unnoticed
+  until something is published. The message names both exits: seed demo mode deliberately, or
+  revoke the capability. moosii and financial are never gated — their approvers are legitimate.
+  Decision module `src/lib/demoModeCheck.ts` (pure, unit-tested), boot half `src/lib/demoMode.ts`.
 
 ---
 

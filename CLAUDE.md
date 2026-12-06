@@ -86,8 +86,17 @@ is code the developer owns and can read, version, and debug. This is non-negotia
 - Unscheduled work goes in `docs/backlog.md` (P1–P3); investigation reports in `docs/FINDINGS-*.md`.
 
 ## Stack
-- Express + TypeScript, deployed on Render (paid Starter tier — must stay warm, not
-  the free spin-down tier, because in-process jobs would be orphaned on sleep).
+- Express + TypeScript, deployed on Render. ⚠ **The onward and financial services are on the FREE
+  spin-down tier — a known, accepted trade-off (Mark, 2026-12-06), not a mistake to fix.** Measured
+  the same day: first request after idle **~22 s** TTFB on both, then ~0.1 s; `/version` touches no
+  database, and financial's Supabase is a PAID project, so this is Render waking the instance, not
+  Supabase. A free instance sleeps after ~15 minutes with **no INBOUND request**, and in-process
+  jobs are orphaned on sleep (the heartbeat sweep then marks them failed).
+  **THE RULE: inbound requests reset the 15-minute idle timer, and nothing a job does internally
+  counts.** So a long pipeline run needs either traffic for its whole duration (the CMS polling the
+  `jobs` table via Supabase does NOT reach the backend — it must be a request to the service) or
+  **smaller batches**. Moosii's service is in daily use and has never been observed cold; its tier
+  is not established here.
 - Supabase: Postgres (data) + Storage (image files). Three projects: **Moosii** (live catalog,
   PG 15), **financial** (PG 17, built from a Moosii schema dump) and **onward** (planned: a
   post-137 Moosii schema dump + `migrations/onward/000`–`001`). Financial's content, prompt
@@ -102,7 +111,9 @@ is code the developer owns and can read, version, and debug. This is non-negotia
   `app_settings` other than "table does not exist" (42P01/PGRST205 — pre-064 only), which catches a
   wrong `SUPABASE_URL` (it must be the bare origin, no `/rest/v1`) or a key from another project
   (`src/lib/domainCheck.ts` `classifyDomainReadError`); a malformed image prompt file;
-  missing/invalid `FACTS_API_KEY` on financial (`src/index.ts:83-101`).
+  missing/invalid `FACTS_API_KEY` on financial (`src/index.ts:83-101`); and on **onward only**, a
+database not marked `demo_mode='true'` while ANY user holds `can_approve_clinical` or `can_publish`
+— decision D1 has lapsed (`src/lib/demoModeCheck.ts` decides, `demoMode.ts` reads and exits).
 
 ## Architecture: async job pattern
 Long AI work (image gen 15–30s, LLM 5–60s, chains 1–3 min) does NOT fit Supabase

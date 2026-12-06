@@ -2,6 +2,7 @@ import "./lib/loadEnv";
 // DOMAIN is validated at import and exits the process if unset/unknown — keep this the
 // first import after dotenv so a mislabelled deploy fails before anything else boots.
 import { DOMAIN, assertDomainMatchesDatabase } from "./lib/domain";
+import { assertDemoModeConsistent, isDemoMode } from "./lib/demoMode";
 import express from "express";
 import { jobsAuthMiddleware } from "./auth";
 import { corsMiddleware } from "./middleware/cors";
@@ -54,8 +55,10 @@ app.get("/health", (_req, res) => {
 // is a one-line curl, not a dashboard hunt. Low sensitivity (a git SHA), like /health.
 // Also carries `domain` (src/lib/domain.ts): the CMS reads it at bootstrap and refuses to
 // render against a backend whose domain differs from its own build-time one.
+// `demo_mode` (onward/005) comes from the ONE boot read in lib/demoMode.ts — never a query here:
+// this is the CMS's bootstrap call and the "what's deployed?" curl, and it must stay database-free.
 app.get("/version", (_req, res) => {
-  res.status(200).json({ ...getVersionInfo(), domain: DOMAIN });
+  res.status(200).json({ ...getVersionInfo(), domain: DOMAIN, demo_mode: isDemoMode() });
 });
 
 // SPA routes — JWT auth (Supabase access token)
@@ -136,6 +139,13 @@ async function start() {
   // deployment is applying the wrong domain's rules. Exits on mismatch; tolerates the row
   // being absent (migration 064 not applied yet).
   await assertDomainMatchesDatabase();
+
+  // Reads app_settings.demo_mode ONCE (the value GET /version reports) and, on onward, refuses to
+  // boot when this database is not marked demo but somebody holds can_approve_clinical or
+  // can_publish — i.e. decision D1 has lapsed since onward/001 asserted it. AFTER the domain check
+  // (which proves this is the right database) and BEFORE listen (so /version never serves an
+  // unset flag).
+  await assertDemoModeConsistent();
 
   const server = app.listen(port, () => {
     console.log(`Server running on port ${port} (instance ${INSTANCE_ID})`);

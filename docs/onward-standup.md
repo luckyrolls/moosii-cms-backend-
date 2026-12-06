@@ -81,7 +81,7 @@ the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onwa
 - Publishing — D1 is unchanged. Generation produces *candidate* content; nothing on onward is
   publishable through the backend and nobody holds `can_publish` or `can_approve_clinical`.
 
-## Demo mode (2026-12-05) — and two pieces of code PROPOSED, not built
+## Demo mode (2026-12-05) — applied, and both pieces of code now BUILT (2026-12-06)
 
 `migrations/onward/005_demo_mode.sql` (**APPLIED onward 2026-12-06**, Mark's go; CLASS: REVIEW
 REQUIRED) does two things: it writes `app_settings.demo_mode = 'true'`, and it gives Mark's one
@@ -90,15 +90,21 @@ onward/001 set to FALSE under D1. Full rationale, PRE-CHECK, VERIFY and the appl
 entry in `migrations/README.md`.
 
 **Live state after the apply** (read-only, 2026-12-06): `app_settings` = `demo_mode true` +
-`domain onward`; one user row, super_admin, editorial + clinical + publish all true; and content
-untouched — 23 lessons, **0 published**, 1 content_approvals row.
+`domain onward` + `grounding_max_chars 30000` (the last from `migrations/onward/006`); one user
+row, super_admin, editorial + clinical + publish all true; and content untouched — 23 lessons,
+**0 published**, 1 content_approvals row.
+
+⚠ **Still absent on onward:** `followup_max_asks`, `followup_grace_days` and
+`followup_verified_bonus` (migration 113's row-seeds, which a schema dump could not carry). They
+gate the activity follow-up feature, so that feature is not usable on onward until they are seeded
+— a separate decision from document grounding, deliberately not bundled into 006.
 
 On this project only: clinical approve is now available, and a fully approved
 lesson can be published (126's other preconditions still apply — every card approved, no pending
 quiz question, not archived, an approved image where 129 requires one). A published lesson is still
 **edit-blocked** (137, D2): demo mode does not touch that.
 
-### (a) PROPOSED — a boot check that refuses to start when D1 has silently lapsed
+### (a) BUILT 2026-12-06 — a boot check that refuses to start when D1 has silently lapsed
 
 The hazard is the pilot database, not this one. 001's VERIFY asserts "0 clinical approvers and 0
 publishers" **at apply time**, and nothing re-checks it afterwards. If someone grants `can_publish`
@@ -120,10 +126,18 @@ Shape (mirrors `assertDomainMatchesDatabase`, `src/lib/domainCheck.ts`, and woul
 - **Tolerates the old schema**, like every other boot check (CLAUDE.md "Migration first, then
   code"): a database with no `demo_mode` row and no approvers is the D1 case and boots.
 
-Cost: one extra read at boot on one deployment. It is the only thing that would make 001's
-assertion continuous rather than a one-off.
+Cost: one extra read at boot on one deployment. It is the only thing that makes 001's assertion
+continuous rather than a one-off.
 
-### (b) PROPOSED — a visible DEMO banner in the CMS, keyed off `demo_mode`
+**As built:** the decision is pure in `src/lib/demoModeCheck.ts` (`decideDemoMode`, 14 unit tests)
+and the boot half is `src/lib/demoMode.ts` (`assertDemoModeConsistent`), called from `start()`
+AFTER `assertDomainMatchesDatabase` — which proves it is the right database — and BEFORE
+`app.listen`. The two capability counts are only read when `DOMAIN === 'onward'`, so the other two
+deployments pay one small `app_settings` read and nothing else. A failure to read `public."user"`
+is also fatal on onward: a service that cannot read that table cannot verify D1, and cannot
+authorise a single request either (`jwtAuth` reads the same table).
+
+### (b) BUILT 2026-12-06 (the backend half) — `demo_mode` on `GET /version`, for a CMS DEMO banner
 
 **The CMS cannot read the row directly.** `app_settings` has RLS ON with **zero policies** on
 onward (checked read-only, 2026-12-06), so the anon/authenticated client gets nothing — correct,
@@ -136,9 +150,14 @@ shapes only grow), needs no new route, no auth and no RLS change. `/version` cur
 database at all, so the value would be read once at boot and cached beside `DOMAIN` rather than
 read per request.
 
+**As built:** `GET /version` now returns `demo_mode: boolean`, from the SAME boot read as the gate
+above — `/version` still touches no database. Additive, so nothing that reads it today breaks.
+Documented in `docs/api-contract.md`.
+
 The CMS side is a moosii-cms seat task, not this one: a persistent banner — "DEMO DATABASE — this
 content is not clinical, and this project will be wiped" — on every screen, not a dismissible
-toast, since its whole purpose is to be visible at the moment someone clicks Publish.
+toast, since its whole purpose is to be visible at the moment someone clicks Publish. It reads
+`demo_mode` from the `/version` response it already fetches at bootstrap.
 
 ## Render cold start: these services DO spin down (measured 2026-12-06)
 
@@ -162,11 +181,28 @@ Supabase:
   `app_settings` and the process would **exit** (`src/lib/domainCheck.ts`), so the answer would be
   a 502 or a timeout, not a 200 carrying `domain: "onward"`. onward's Supabase REST answered in
   0.08–0.21 s during the test — awake.
-- ⚠ **So the onward and financial services behave like Render's free, spin-down tier**, which
-  CLAUDE.md's Stack section explicitly rules out ("must stay warm, not the free spin-down tier,
-  because in-process jobs would be orphaned on sleep"), and which step 13 above assumes is Starter.
-  A long content or image job on either service can be killed mid-run once inbound requests stop.
-  Worth checking the instance type on both Render services. Not a code issue, and not changed here.
+- **So the onward and financial services are on Render's free, spin-down tier. DECIDED (Mark,
+  2026-12-06): that is a known trade-off and they STAY on Free for now** — so step 13's "Starter"
+  is superseded, and CLAUDE.md's Stack section now records the tier and the rule rather than ruling
+  the tier out.
+
+**THE RULE that follows from it:** a free instance sleeps after **~15 minutes with no INBOUND
+request**, and **inbound requests reset that timer**. Nothing a job does internally counts — an
+in-process image or content job can run for minutes without a single request arriving, and when the
+instance sleeps its jobs are orphaned (the heartbeat sweep, migration 135, then marks them failed).
+Two consequences worth holding on to:
+
+- **The CMS polling the `jobs` table does NOT keep the backend awake.** It polls **Supabase
+  directly** (API conventions: "the frontend polls the `jobs` table directly via Supabase, not via
+  a backend polling endpoint"), so none of that traffic reaches Render. Watching a job in the CMS
+  is exactly the situation where the instance can fall asleep underneath it.
+- **So long pipeline runs need either traffic for their whole duration or smaller batches.** A
+  track pipeline fanning out dozens of image slots is the risky shape; several smaller runs, each
+  started by a request, are the safe one. A trivial `GET /health` every few minutes during a long
+  run is enough to hold the instance, if you want to run one big batch anyway.
+
+Paying for Starter on either service removes the whole problem; that is a cost decision, not a code
+one, and Mark's call to revisit.
 
 ## Free-tier project (decided 2026-12-02)
 
