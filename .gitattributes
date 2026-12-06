@@ -27,3 +27,6 @@ migrations/142_tracks_is_activity_track.sql text eol=lf
 migrations/onward/004_activity_set_seed.sql text eol=lf
 migrations/onward/005_demo_mode.sql text eol=lf
 migrations/onward/006_grounding_max_chars.sql text eol=lf
+migrations/143_tracks_classifier_eligible.sql text eol=lf
+migrations/onward/007_followup_settings.sql text eol=lf
+migrations/onward/008_classifier_ineligible_tracks.sql text eol=lf

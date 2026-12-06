@@ -31,6 +31,8 @@ which is why financial goes 137 → 141 with nothing missing. **141 is SHARED an
 BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again.
 **142 is APPLIED ON ALL THREE** (2026-12-04, one go for all three: financial → onward →
 Moosii), so financial, onward and Moosii are level at 142.
+**143 is DRAFT on all three** (shared, rehearsed clean on each 2026-12-06) and needs **three
+separate goes** — financial → onward → Moosii.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -51,11 +53,11 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06)** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 DRAFT + 008 DRAFT** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
-the PAID org and rebuilt from **000a + 000 + 001 only** — 002–005 are demo artefacts, and 005 in
+the PAID org and rebuilt from **000a + 000 + 001 only** — 002–008 are demo artefacts, and 005 in
 particular must never run on it (its PRE-CHECK pins `system_identifier = 7709921036448056681` for
 exactly that reason). The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
@@ -2266,6 +2268,48 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
   else is written.
 
+- **143 — `tracks.classifier_eligible`: the classifier's own eligibility flag** — **DRAFT
+  (pending apply), rehearsed clean on ALL THREE 2026-12-06.** SHARED (`moosii|financial|onward`).
+  ADDITIVE and INERT: one `ADD COLUMN IF NOT EXISTS classifier_eligible boolean NOT NULL DEFAULT
+  true` + a `COMMENT`. No trigger, no backfill, no data change — every existing row reads `true`,
+  which is exactly today's behaviour.
+  **WHY.** `assembleCatalog()` is the SINGLE DOOR the classifier sees: it loads the unarchived
+  tracks, `applyGate` drops any proposal whose `track_id` is not in that catalogue, so a track
+  absent from the catalogue cannot be auto-added by any classify path. Until now the only way to
+  keep a track out was to ARCHIVE it — which also hides it from the CMS and the app and stops
+  content being written for it (invariant 6). This flag separates the two: *a human may put people
+  on this track; the classifier may not.* Needed first for onward, whose demo catalogue contains
+  two tracks that must never be auto-added (see `onward/008`), and asked for as the GUARD BEFORE
+  the free-text slice (Mark, 2026-12-06; `docs/FINDINGS-onward-freetext.md` §4, option B).
+  **NOT ARCHIVAL, deliberately:** a flagged track stays visible everywhere, keeps its published
+  lessons in `mlp_item_pool`, and plans that already include it are untouched. A human can still
+  add it by hand — this is not a "nobody may ever reach it" switch (open question Q1 in the
+  findings).
+  **PRE-CHECK:** `app_settings.domain IN ('moosii','financial','onward')` — it ACCEPTS onward (the
+  109-136 trap: every shared file in that range RAISEs on it); `public.tracks` present; and if the
+  column already exists, it must already be NOT NULL with DEFAULT true (so a half-made column is
+  caught instead of accepted).
+  **VERIFY:** type `boolean`, NOT NULL, DEFAULT `true`; **zero rows are already `false`** (proving
+  the file is inert on its own); the `tracks` row count unchanged; and
+  `has_column_privilege('anon'|'authenticated','public.tracks','classifier_eligible','SELECT')`
+  both true — 107 needed an explicit `GRANT SELECT (kind)` on `lessons` because that table is
+  column-granted, whereas `tracks` is table-granted (142's precedent), so the new column inherits
+  and the app/CMS readers keep working.
+  **REHEARSALS (2026-12-06, COMMIT->ROLLBACK, psql exit 0 each, wrote nothing).** financial:
+  `143 PRE-CHECK ok: domain=financial, public.tracks present with 7 row(s), classifier_eligible
+  absent` -> `143 VERIFY ok: tracks.classifier_eligible boolean NOT NULL DEFAULT true; all 7
+  track(s) eligible (inert, as intended); anon and authenticated can SELECT it with no explicit
+  grant`. onward: the same with **31** rows. Moosii (PG 15.8): the same with **76** rows.
+  **CODE SIDE (shipped ahead of the apply, tolerating the old schema per CLAUDE.md).**
+  `src/lib/classifyCatalog.ts` now filters on the column, through `loadCatalogTracks`
+  (`src/lib/classifierEligibility.ts`, pure + unit-tested): on `42703`/`PGRST204` — the column
+  missing, i.e. this project has not applied 143 yet — it retries UNFILTERED and warns loudly that
+  every unarchived track is proposable until the migration lands; any OTHER error throws. There is
+  exactly ONE `tracks` query in that file, asserted by the test.
+  **TYPES REGEN REQUIRED after the apply** (a new column on `tracks`).
+  **UNDO:** `ALTER TABLE public.tracks DROP COLUMN classifier_eligible;`
+  **APPLY ORDER: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
+
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
   first file to loosen a clinical gate.** One `INSERT … ON CONFLICT` into `app_settings`, one
@@ -2387,6 +2431,88 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `domain onward` (still 2026-12-04, untouched), `grounding_max_chars 30000` (2026-12-06).
   **NO TYPES REGEN** — a ROW, not a column.
   **UNDO:** `DELETE FROM public.app_settings WHERE key = 'grounding_max_chars';` (onward only).
+
+- **onward/007 — seed the three activity-follow-up settings** — **DRAFT (pending apply),
+  rehearsed onward 2026-12-06.** *** ONWARD ONLY ***. ADDITIVE: one `INSERT … ON CONFLICT DO
+  NOTHING` of THREE `app_settings` rows. No DDL, no UPDATE, no DELETE, no parameters.
+  **WHY.** Migration 113 seeded `followup_max_asks = 2`, `followup_grace_days = 14`,
+  `followup_verified_bonus = 5` as ROWS; onward was built from a SCHEMA dump, which carries
+  objects and not rows, so all three are missing (flagged ⚠ in the `onward/006` entry and in
+  `docs/onward-standup.md`). 113's two value CHECKs DID arrive — they are constraints.
+  **WHAT IS BROKEN WITHOUT THEM, and it is SILENT both times:** `activity_followup_limits()`
+  returns `(NULL, NULL)`, so every predicate in `user_activity_followups_due` that uses them is
+  NULL and **the due view is permanently EMPTY** — no follow-up is ever asked, however many
+  activities are committed; and `resolve_activity_followups()` reads the bonus as NULL, which
+  `activity_award`'s `greatest(coalesce(p_amount, 0), 0)` turns into **0** — the follow-up is
+  marked verified and the user is paid nothing. Neither raises, neither logs.
+  **THE VALUES ARE THE HOUSE VALUES**, read read-only on Moosii 2026-12-06: `2`, `14`, `5` —
+  identical to 113's own seeds, so no judgement is exercised here.
+  **PRE-CHECK:** domain = `onward`; `system_identifier = 7709921036448056681`; each of the three
+  rows absent OR already exactly the wanted value (a DIFFERENT value REFUSES the run rather than
+  overwriting a deliberate local setting, naming the row it found); and BOTH of 113's value CHECKs
+  (`app_settings_followup_positive`, `app_settings_followup_bonus_valid`) present AND
+  `convalidated`, so the rows go in policed rather than trusted.
+  **VERIFY:** all three values exact; **the READER, not just the row** —
+  `activity_followup_limits()` returns `(2, 14)` so the due view can match rows at all, and the
+  bonus reads as `5`; no pre-existing `app_settings` value moved; the row count grew by exactly the
+  number of rows that were missing.
+  **REHEARSAL (onward, 2026-12-06, COMMIT->ROLLBACK, psql exit 0, wrote nothing):** `onward 007
+  PRE-CHECK ok: domain=onward, system_identifier=7709921036448056681, both of 113's value CHECKs
+  present and validated, 0 of the 3 follow-up row(s) already present with the wanted value, 3
+  app_settings row(s) now` -> `INSERT 0 3` -> `onward 007 VERIFY ok: followup_max_asks=2,
+  followup_grace_days=14, followup_verified_bonus=5; activity_followup_limits() returns (2, 14) so
+  user_activity_followups_due can match rows; no pre-existing row changed value; app_settings went
+  from 3 to 6 row(s)` -> `ROLLBACK`.
+  **NO TYPES REGEN** — rows, not columns.
+  **UNDO:** `DELETE FROM public.app_settings WHERE key IN ('followup_max_asks',
+  'followup_grace_days','followup_verified_bonus');` (onward only).
+
+- **onward/008 — the two tracks the classifier may NEVER auto-add** — **DRAFT (pending apply),
+  rehearsed onward 2026-12-06. CLASS: REVIEW REQUIRED** (it UPDATEs existing rows).
+  *** ONWARD ONLY ***. REQUIRES **143** applied on onward first (the PRE-CHECK refuses the run
+  otherwise, so the order cannot be got wrong).
+  **WHAT:** `UPDATE public.tracks SET classifier_eligible = false` for exactly TWO ids —
+  `0d030000-…-000000000018` **When Mood Is Low** and `0d030000-…-000000000029` **Facing a
+  Recurrence**, the deterministic ids `onward/003` assigned. Nothing else: no insert, no delete, no
+  other column, no other row. The `AND k.classifier_eligible` in the UPDATE makes a re-run a true
+  no-op rather than churning `updated_at`.
+  **WHY these two:** both of their own `onward/003` descriptions already begin `HOLD: do not
+  generate content for this track until …` (T18 until distress handling is clinically signed off,
+  T29 until it has its own clinical design). This is the first file that ENFORCES that HOLD instead
+  of documenting it.
+  **STAYS ELIGIBLE, by decision (Mark, 2026-12-06):** T15 **Living with Fear of Recurrence** — a
+  coping-with-worry track, not a your-cancer-is-back track. VERIFY asserts it is still eligible, so
+  this file can never quietly take it with the other two.
+  **IDENTIFIED BY ID, CROSS-CHECKED BY NAME:** the PRE-CHECK refuses if either target has been
+  RENAMED, because the file exists to flag two specific tracks and a rename means a human should
+  confirm which track is which before a flag flips.
+  **PRE-CHECK:** domain = `onward`; `system_identifier = 7709921036448056681`; the column exists
+  (143 applied); both ids present; both names match; **no OTHER track is already `false`** (this
+  file is the only thing that sets the flag on onward, so another false row means someone changed
+  it outside a migration); plus a NOTICE-only corroboration that both still carry the `HOLD:`
+  description.
+  **VERIFY:** exactly 2 rows are `false` AND they are exactly the two targets (three separate
+  assertions, so neither "two of something else" nor "one of mine plus one of yours" passes); **T15
+  still `true`**; no `track_name` and no `archived_at` changed and no other row's flag moved,
+  against a pre-write fingerprint; the row count unchanged.
+  **REHEARSAL (onward, 2026-12-06, COMMIT->ROLLBACK, psql exit 0, wrote nothing).** Rehearsed with
+  143's `ALTER TABLE` inside the SAME rolled-back transaction, because the column is not on onward
+  yet: `143 PRE-CHECK ok: domain=onward, public.tracks present with 31 row(s), classifier_eligible
+  absent` -> `143 VERIFY ok: … all 31 track(s) eligible (inert, as intended) …` -> `onward 008
+  PRE-CHECK ok: domain=onward, system_identifier=7709921036448056681, 143 applied; both target
+  tracks present with matching names; 0 of them already ineligible; no other track ineligible; T15
+  Living with Fear of Recurrence is currently eligible=true (must stay true); 2 of 2 targets still
+  carry the "HOLD:" description; 31 track row(s) fingerprinted` -> `UPDATE 2` -> `onward 008 VERIFY
+  ok: exactly 2 tracks are classifier_eligible = false and they are the intended two (Facing a
+  Recurrence + When Mood Is Low); T15 Living with Fear of Recurrence still eligible; the other 29
+  track(s) still eligible; no name and no archived_at changed; 31 row(s) total, unchanged` ->
+  `ROLLBACK`.
+  **NOT ARCHIVAL:** both tracks stay fully visible in the CMS and the app, content can still be
+  written for them, and a HUMAN CAN STILL ADD EITHER BY HAND. If that must also be impossible,
+  this file is not the mechanism.
+  **NO TYPES REGEN** — rows, not columns.
+  **UNDO:** `UPDATE public.tracks SET classifier_eligible = true WHERE id IN
+  ('0d030000-0000-4000-8000-000000000018','0d030000-0000-4000-8000-000000000029');`
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`

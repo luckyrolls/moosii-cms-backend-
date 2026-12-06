@@ -72,14 +72,18 @@ the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onwa
 **Still OFF after slice 2, on purpose:**
 - `classify_update`, distress and child-health prompts — invariant 11, and the onward CMS turns
   the classifier and distress off (`moosii-cms src/domains/onward.ts`). Mood content stays gated
-  until a clinician signs off.
+  until a clinician signs off. ⚠ **Superseded in DIRECTION 2026-12-06** (Mark: the demo shows
+  everything, including free-text updates) but still true TODAY — no prompt row and no
+  distress/health seed exists on onward yet. See "Free-text updates" below.
 - `questionnaire` / `questionnaire_checkin` — out of scope for this slice; the CMS surfaces
   questionnaires, so this is the obvious next gap.
 - `lesson_titles` — the titles stage belongs to the spreadsheet import, which onward turns off
   (`trackImport: false`); financial has no row either. The job throws a clear "No active
   lesson_titles prompt row found" if it is ever called.
-- Publishing — D1 is unchanged. Generation produces *candidate* content; nothing on onward is
-  publishable through the backend and nobody holds `can_publish` or `can_approve_clinical`.
+- Publishing — ⚠ **no longer true since `onward/005` (2026-12-06)**: Mark's super_admin row now
+  holds `can_publish` and `can_approve_clinical`, because this project is an explicit DEMO database
+  and he approves and publishes the demo content himself. See "Demo mode" below. It WAS true as
+  written for slice 2 (D1: generation produces *candidate* content only).
 
 ## Demo mode (2026-12-05) — applied, and both pieces of code now BUILT (2026-12-06)
 
@@ -94,10 +98,14 @@ entry in `migrations/README.md`.
 row, super_admin, editorial + clinical + publish all true; and content untouched — 23 lessons,
 **0 published**, 1 content_approvals row.
 
-⚠ **Still absent on onward:** `followup_max_asks`, `followup_grace_days` and
-`followup_verified_bonus` (migration 113's row-seeds, which a schema dump could not carry). They
-gate the activity follow-up feature, so that feature is not usable on onward until they are seeded
-— a separate decision from document grounding, deliberately not bundled into 006.
+⚠ **`followup_max_asks`, `followup_grace_days` and `followup_verified_bonus`** (migration 113's
+row-seeds, which a schema dump could not carry) are seeded by **`migrations/onward/007`** — DRAFT,
+rehearsed 2026-12-06, pending apply. They were deliberately not bundled into 006. Without them the
+breakage is SILENT twice over: `activity_followup_limits()` returns `(NULL, NULL)` so
+`user_activity_followups_due` is permanently EMPTY (no follow-up is ever asked), and
+`resolve_activity_followups()` reads the bonus as NULL, which `activity_award`'s
+`greatest(coalesce(p_amount, 0), 0)` turns into 0 (verified, paid nothing). 007 seeds Moosii's
+values — 2 / 14 / 5 — and VERIFY checks the READER, not just the rows.
 
 On this project only: clinical approve is now available, and a fully approved
 lesson can be published (126's other preconditions still apply — every card approved, no pending
@@ -158,6 +166,33 @@ The CMS side is a moosii-cms seat task, not this one: a persistent banner — "D
 content is not clinical, and this project will be wiped" — on every screen, not a dismissible
 toast, since its whole purpose is to be visible at the moment someone clicks Publish. It reads
 `demo_mode` from the `/version` response it already fetches at bootstrap.
+
+## Free-text updates on the demo (decided 2026-12-06) — the GUARD is built first
+
+**Decision (Mark, 2026-12-06):** the demo shows everything, including free-text updates, and the
+distress check still runs first on every update. Investigation and slice plan:
+`docs/FINDINGS-onward-freetext.md`. Four further decisions the same day: the guard is
+`tracks.classifier_eligible`; **"Living with Fear of Recurrence" stays eligible**; child health
+stays OFF; a CMS console dry run is the first demo target; the provisional safety copy comes
+separately.
+
+Built and pushed 2026-12-06, code first and the two data migrations held at the review gate:
+
+| Piece | State |
+|---|---|
+| **143** (shared) `tracks.classifier_eligible boolean NOT NULL DEFAULT true` | **DRAFT**, rehearsed clean on all three. Needs **three separate goes**: financial → onward → Moosii. |
+| `assembleCatalog()` filters on it — the SINGLE DOOR | **BUILT.** `src/lib/classifierEligibility.ts` (pure) + the one `tracks` query in `src/lib/classifyCatalog.ts`. Tolerates the old schema: on `42703`/`PGRST204` it loads the catalogue UNFILTERED and warns loudly, per "code tolerates the old schema". |
+| **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **DRAFT, CLASS: REVIEW REQUIRED** (it UPDATEs existing rows). Rehearsed with 143 in the same rolled-back transaction. |
+| `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
+| **onward/007** seeds the three `followup_*` settings | **DRAFT**, rehearsed; additive. |
+
+**Not a prompt yet, on purpose.** No `classify_update` prompt row and no distress/health seed rows
+exist on onward, so the route cannot run there at all today. The guard lands FIRST precisely
+because the two held tracks are already in the catalogue the moment a prompt row appears.
+
+**What the flag is NOT.** It is not archival: a flagged track stays visible in the CMS and the app,
+content can still be written for it, and **a human can still add it by hand**. If "nobody may ever
+reach it" is needed, this is not the mechanism (open question Q1 in the findings).
 
 ## Render cold start: these services DO spin down (measured 2026-12-06)
 

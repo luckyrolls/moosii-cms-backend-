@@ -2222,12 +2222,35 @@ not caller role — one signal that collapses mode and privilege:
 the admin role) covers it only partially, so an app-mode caller may have no `user` row
 — that just means "not admin", a valid self-scoped caller.
 
+**`child_id` is DOMAIN-SCOPED (2026-12-06, no migration).** It is **required on `moosii`**
+in both caller modes — same `400 invalid_request` with the same message `child_id is
+required` as before — and **not accepted on `financial` or `onward`**, which have no child
+in their data model (`domainHasChildModel`, `src/lib/childModel.ts`, the same shape as
+`domainHasAgeAxis`). On those two the field is omitted and the call scopes to the user
+alone; **sending one anyway is `400 invalid_request` "child_id is not accepted on the
+<domain> deployment"** rather than being ignored, because there are no rows for it to name
+and a dangling uuid would be stamped onto `user_update_events.child_id` and every audit row
+linked to it. Consequences of the no-child path, all pre-existing structure:
+- `user_update_events.child_id`, `distress_detections.child_id` and
+  `health_detections.child_id` are already **nullable** and carry `null`.
+- **No milestone fact is ever resolved or written** (`milestoneFactsAllowed`): `p_milestones`
+  is `[]`, so `apply_classification`'s single `INSERT INTO child_milestones … SELECT
+  p_child_id, … FROM jsonb_array_elements(p_milestones)` (migration 021 — the only place the
+  argument is used) selects zero rows and the `NOT NULL` `child_milestones.child_id` is never
+  touched. `milestones_recorded` is `[]`.
+- Child age is simply unknown, so the child-health layer stays off exactly as it already is
+  on those deployments (it also needs the 080–082 tables AND `child_health` in the prompt's
+  `output_schema`).
+- The app-mode **ownership check is unchanged** and still applies to admins identically; it
+  just only has something to check when a child was actually named.
+
 ```
 POST /classify-update
 Authorization: Bearer <jwt>
 Body: {
   user_id?: string,    // PRESENCE = console mode (admin-gated). Omit = app mode (self-scoped).
-  child_id: string,    // app mode: must be children.parent_id === caller uid (else 403)
+  child_id?: string,   // REQUIRED on moosii; NOT ACCEPTED on financial/onward (400).
+                       // app mode: must be children.parent_id === caller uid (else 403)
   raw_text: string,
   persist?: boolean,   // console: as given (default false). app: always true (forced)
   apply?:   boolean    // console: as given (default false). app: always true (forced).
@@ -3298,6 +3321,19 @@ derived assignment/MLP layer, at three points that all inputs converge on:
   classifier can never propose an archived track (and `applyGate` drops any that aren't in the
   catalog). `apply_classification` is left as-is — an archived proposal it never receives, and
   recompute is the backstop regardless.
+- **AI classification, second filter** → `assembleCatalog()` also loads only
+  `tracks.classifier_eligible = true` (**migration 143**, shared, `NOT NULL DEFAULT true` so it is
+  inert everywhere until a row is set false). This is the structural way to say *"a human may put
+  people on this track; the classifier may not"* — it is **NOT archival**: the track stays fully
+  visible in the CMS and the app, content can still be written for it, published lessons still
+  reach the MLP, and plans that already include it are untouched. `assembleCatalog` is the single
+  door (`applyGate` drops anything not in the catalogue), so one flag covers every classify path.
+  A **human can still add the track by hand** — this is not a "nobody may ever reach it" switch.
+  Until 143 is applied on a project the backend loads the catalogue unfiltered and warns once per
+  call (`src/lib/classifierEligibility.ts`), per "code tolerates the old schema".
+  **onward sets two false** (`migrations/onward/008`): *When Mood Is Low* and *Facing a
+  Recurrence*, both of which already carry a `HOLD:` description.
+  *Living with Fear of Recurrence* deliberately **stays eligible** (Mark, 2026-12-06).
 
 **CMS is unaffected:** admin list routes (`/lessons`, `/questionnaires`, `/segments`, …) stay
 UNFILTERED so the CMS can see/manage archived rows; `GET /mlp/:user/preview` *does* inherit the

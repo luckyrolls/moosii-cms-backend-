@@ -1,5 +1,10 @@
 import { createHash } from "crypto";
 import { supabase } from "../supabase";
+import {
+  CLASSIFIER_ELIGIBLE_COLUMN,
+  loadCatalogTracks,
+  type TrackFetchResult,
+} from "./classifierEligibility";
 
 const db = supabase;
 
@@ -30,14 +35,20 @@ export type Catalog = {
 };
 
 export async function assembleCatalog(): Promise<Catalog> {
-  // 1. every ACTIVE track — archived tracks are excluded so the classifier can never
-  //    propose one (applyGate then also drops any track_id absent from this catalog).
-  //    Parent-invisibility: an archived track must not be an activation candidate.
+  // 1. every ACTIVE, CLASSIFIER-ELIGIBLE track. TWO exclusions, both of them final — applyGate
+  //    drops any track_id absent from this catalog, so THIS QUERY IS THE SINGLE DOOR:
+  //      - archived (invariant 6): parent-invisible, so never an activation candidate;
+  //      - classifier_eligible = false (migration 143): visible everywhere, but never
+  //        auto-addable — onward's "When Mood Is Low" and "Facing a Recurrence" (onward/008).
+  //    The eligible filter degrades: `loadCatalogTracks` warns and retries unfiltered if 143 is
+  //    not applied on this project yet (push deploys before an apply).
   //    `archived_at` postdates database.types.ts → `as any` bridge (regenerate to drop it).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: tracks, error: tErr } = await (db as any)
-    .from("tracks").select("id, track_name, description").is("archived_at", null).order("track_name");
-  if (tErr) throw new Error(`Failed to load tracks: ${tErr.message}`);
+  const tracks = await loadCatalogTracks(({ eligibleOnly }) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let q = (db as any).from("tracks").select("id, track_name, description").is("archived_at", null);
+    if (eligibleOnly) q = q.eq(CLASSIFIER_ELIGIBLE_COLUMN, true);
+    return q.order("track_name") as Promise<TrackFetchResult>;
+  });
 
   // 2. add-track routing rules (the §7 view)
   const { data: routes, error: rErr } = await db

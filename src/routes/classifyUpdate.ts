@@ -15,6 +15,8 @@ import {
   type HealthBand, type HealthFlag, type HealthFinding, type HealthRule,
 } from "../classify/healthUrgency";
 import { narrowDistress } from "../classify/distressNarrowing";
+import { DOMAIN } from "../lib/domain";
+import { decideChildScope, milestoneFactsAllowed } from "../lib/childModel";
 import { orderResponses, type ResponseItem } from "../classify/responsePrecedence";
 
 // The retry loop lives in src/classify/resolve.ts (unit-tested without the DB); re-exported here
@@ -124,7 +126,8 @@ async function loadHealthContext(): Promise<HealthContext | null> {
   return { flags, rules, rulesVersion: healthRulesVersion(flags, rules) };
 }
 
-async function loadChildAgeMonths(childId: string): Promise<number | null> {
+async function loadChildAgeMonths(childId: string | null): Promise<number | null> {
+  if (!childId) return null;        // no child in this deployment's model: age is simply unknown
   const { data, error } = await db.from("children").select("birth_year, birth_month").eq("id", childId).maybeSingle();
   if (error) { console.warn(`[classify_update] child age load failed (${childId}); treating age as unknown: ${error.message}`); return null; }
   return data ? ageMonths(data.birth_year, data.birth_month) : null;
@@ -195,7 +198,7 @@ export async function findRedundantQuestionnaires(milestoneIds: string[]): Promi
 }
 
 export type ClassifyInput = {
-  user_id: string; child_id: string; raw_text: string;
+  user_id: string; child_id: string | null; raw_text: string;
   persist?: boolean; apply?: boolean;
   source?: string;   // user_update_events.source — 'app' for mobile, 'cms_test' for console
 };
@@ -266,7 +269,7 @@ async function assembleAck(opts: {
     .replace(/\{milestone_name\}/g, milestoneLabel);
 }
 
-export type CallerScope = { user_id: string; child_id: string; raw_text: string; persist: boolean; apply: boolean; source: string };
+export type CallerScope = { user_id: string; child_id: string | null; raw_text: string; persist: boolean; apply: boolean; source: string };
 type ScopeResult = { ok: true; value: CallerScope } | { ok: false; status: number; code: string; message: string };
 
 // Two caller modes for POST /classify-update (exported for the security proofs):
@@ -293,24 +296,25 @@ export async function resolveCallerScope(caller: AnyUser, body: Record<string, u
     if (!isAdminRole(caller.role)) {
       return { ok: false, status: 403, code: "forbidden", message: "naming a target user_id requires admin" };
     }
-    if (!childId) {
-      return { ok: false, status: 400, code: "invalid_request", message: "child_id is required" };
-    }
-    return { ok: true, value: { user_id: targetUserId, child_id: childId, raw_text, persist: body.persist === true, apply: body.apply === true, source: "cms_test" } };
+    const scoped = decideChildScope({ domain: DOMAIN, childId });
+    if (!scoped.ok) return scoped;
+    return { ok: true, value: { user_id: targetUserId, child_id: scoped.child_id, raw_text, persist: body.persist === true, apply: body.apply === true, source: "cms_test" } };
   }
 
   // APP mode — no target named; self-scope to the authenticated caller (parent OR admin).
   const userId = caller.id;
-  if (!childId) {
-    return { ok: false, status: 400, code: "invalid_request", message: "child_id is required" };
-  }
-  const { data: child } = await db.from("children").select("id").eq("id", childId).eq("parent_id", userId).maybeSingle();
-  if (!child) {
-    // Ownership applies to admins identically — no role bypass.
-    return { ok: false, status: 403, code: "forbidden", message: "child does not belong to the authenticated user" };
+  const scoped = decideChildScope({ domain: DOMAIN, childId });
+  if (!scoped.ok) return scoped;
+  // The ownership check is UNCHANGED and still applies to admins identically — it just only has
+  // something to check when a child was actually named (never on financial or onward).
+  if (scoped.child_id) {
+    const { data: child } = await db.from("children").select("id").eq("id", scoped.child_id).eq("parent_id", userId).maybeSingle();
+    if (!child) {
+      return { ok: false, status: 403, code: "forbidden", message: "child does not belong to the authenticated user" };
+    }
   }
   const source = isAdminRole(caller.role) ? "app_internal" : "app";
-  return { ok: true, value: { user_id: userId, child_id: childId, raw_text, persist: true, apply: true, source } };
+  return { ok: true, value: { user_id: userId, child_id: scoped.child_id, raw_text, persist: true, apply: true, source } };
 }
 
 // Core classify logic — SYNCHRONOUS, enrich-only, dry-run (§2j slice 1). Exported
@@ -367,8 +371,13 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
     // Resolve milestone facts from the gated signals ONCE (the type + polarity
     // gates live inside resolveMilestoneFacts). Used both by apply (to WRITE
     // child_milestones) and by the redundant-questionnaire report (slice 3).
+    // NO CHILD => NO MILESTONE FACTS, decided by milestoneFactsAllowed: child_milestones.child_id
+    // is NOT NULL, and an empty p_milestones is what keeps a null p_child_id safe in
+    // apply_classification (see src/lib/childModel.ts).
     const milestoneFacts =
-      signals.length > 0 ? resolveMilestoneFacts(signals, await loadMilestoneIds()) : [];
+      signals.length > 0 && milestoneFactsAllowed(child_id)
+        ? resolveMilestoneFacts(signals, await loadMilestoneIds())
+        : [];
 
     // CHILD HEALTH (080–083) — extraction from the model, band from code (age + rules).
     let childHealthResult: ChildHealthResult | null = null;
@@ -496,9 +505,12 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
     // ENRICH-APPLY (slice 2): atomically add tracks (user_mlp_mods) + provenance +
     // milestone facts via apply_classification, then recompute AFTER commit.
     if (apply && eventId) {
+      // p_child_id BRIDGE: the SQL argument is a plain `uuid` and accepts NULL (021 uses it in one
+      // statement only, over an empty p_milestones here), but the generated types make every RPC
+      // argument non-nullable, so the null has to be cast past them.
       const { data: applyRes, error: applyErr } = await db.rpc("apply_classification", {
         p_user_id:    user_id,
-        p_child_id:   child_id,
+        p_child_id:   child_id as unknown as string,
         p_event_id:   eventId,
         p_proposals:  proposed_enrichments.map((p) => ({ track_id: p.track_id, confidence: p.confidence, source_signal: p.source_signal })),
         p_milestones: milestoneFacts,
