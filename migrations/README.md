@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 142 · Moosii 142** (main);
+(Current APPLIED high-water, per project from 069: **financial 143 · Moosii 142** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
@@ -31,8 +31,9 @@ which is why financial goes 137 → 141 with nothing missing. **141 is SHARED an
 BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level again.
 **142 is APPLIED ON ALL THREE** (2026-12-04, one go for all three: financial → onward →
 Moosii), so financial, onward and Moosii are level at 142.
-**143 is DRAFT on all three** (shared, rehearsed clean on each 2026-12-06) and needs **three
-separate goes** — financial → onward → Moosii.
+**143 is APPLIED on financial** (2026-12-06) and **still DRAFT on onward and Moosii** — it is
+shared, rehearsed clean on each 2026-12-06, and needs **three separate goes**: financial → onward →
+Moosii. So the high-water is **financial 143 · onward 142 · Moosii 142** until the other two land.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2268,8 +2269,9 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
   else is written.
 
-- **143 — `tracks.classifier_eligible`: the classifier's own eligibility flag** — **DRAFT
-  (pending apply), rehearsed clean on ALL THREE 2026-12-06.** SHARED (`moosii|financial|onward`).
+- **143 — `tracks.classifier_eligible`: the classifier's own eligibility flag** — **APPLIED
+  financial (2026-12-06, Mark's go); DRAFT on onward and Moosii, each awaiting its own go.**
+  Rehearsed clean on all three 2026-12-06. SHARED (`moosii|financial|onward`).
   ADDITIVE and INERT: one `ADD COLUMN IF NOT EXISTS classifier_eligible boolean NOT NULL DEFAULT
   true` + a `COMMENT`. No trigger, no backfill, no data change — every existing row reads `true`,
   which is exactly today's behaviour.
@@ -2306,9 +2308,25 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   missing, i.e. this project has not applied 143 yet — it retries UNFILTERED and warns loudly that
   every unarchived track is proposable until the migration lands; any OTHER error throws. There is
   exactly ONE `tracks` query in that file, asserted by the test.
-  **TYPES REGEN REQUIRED after the apply** (a new column on `tracks`).
+  **APPLIED (financial, 2026-12-06, Mark's go).** Identity confirmed read-only first: user
+  `postgres`, system_identifier **7678069749886157684**, PG **17.6**, `domain = financial`, 7
+  tracks, `classifier_eligible` absent; the working-tree file byte-identical to the commit
+  (`git diff HEAD` empty, 169 lines, 0 CR, md5 `090f464e93286337394c1b4c9f772c58`). Verbatim:
+  `143 PRE-CHECK ok: domain=financial, public.tracks present with 7 row(s), classifier_eligible
+  absent` -> `ALTER TABLE` + `COMMENT` -> `143 VERIFY ok: tracks.classifier_eligible boolean NOT
+  NULL DEFAULT true; all 7 track(s) eligible (inert, as intended); anon and authenticated can
+  SELECT it with no explicit grant` -> `COMMIT`, psql exit 0.
+  **Post-apply, read-only (financial):** `boolean`, `is_nullable = NO`, `column_default = true`;
+  7 tracks, **7 eligible / 0 ineligible** (so the apply changed no behaviour, as intended);
+  `has_column_privilege` true for BOTH `anon` and `authenticated` with no explicit grant; the
+  column comment present.
+  ⚠ **TYPES REGEN IS DEFERRED TO THE MOOSII APPLY.** `npm run gen:types` generates from **MOOSII**
+  read-only, so it cannot see this column until 143 is applied there — running it now would produce
+  no change. Regenerate once, after the Moosii apply. Nothing in the code reads the column through
+  the generated types in the meantime (`classifyCatalog.ts` goes through a `(db as any)` query).
   **UNDO:** `ALTER TABLE public.tracks DROP COLUMN classifier_eligible;`
   **APPLY ORDER: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
+  **STILL TO APPLY: onward, then Moosii.**
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the

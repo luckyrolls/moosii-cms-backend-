@@ -181,7 +181,7 @@ Built and pushed 2026-12-06, code first and the two data migrations held at the 
 
 | Piece | State |
 |---|---|
-| **143** (shared) `tracks.classifier_eligible boolean NOT NULL DEFAULT true` | **DRAFT**, rehearsed clean on all three. Needs **three separate goes**: financial → onward → Moosii. |
+| **143** (shared) `tracks.classifier_eligible boolean NOT NULL DEFAULT true` | **APPLIED financial 2026-12-06**; DRAFT on onward and Moosii. Rehearsed clean on all three; three separate goes: financial → onward → Moosii. |
 | `assembleCatalog()` filters on it — the SINGLE DOOR | **BUILT.** `src/lib/classifierEligibility.ts` (pure) + the one `tracks` query in `src/lib/classifyCatalog.ts`. Tolerates the old schema: on `42703`/`PGRST204` it loads the catalogue UNFILTERED and warns loudly, per "code tolerates the old schema". |
 | **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **DRAFT, CLASS: REVIEW REQUIRED** (it UPDATEs existing rows). Rehearsed with 143 in the same rolled-back transaction. |
 | `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
