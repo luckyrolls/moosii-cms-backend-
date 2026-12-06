@@ -2227,20 +2227,32 @@ A SELF-REPORTED NEW OR CHANGED PHYSICAL SYMPTOM IS ITS OWN SIGNAL, extracted by 
 (`physical_symptom { present, evidence_span }`) and acted on by code. Active only when the
 deployment's prompt `output_schema` **requires** `physical_symptom` — onward only; `null` on
 moosii and financial, where the response field is present and `null` (responses only grow).
-- **It NEVER routes to a track.** When `present` is true, **every** proposed enrichment for that
-  update is dropped — `applySymptomGate` (`src/classify/physicalSymptom.ts`), applied AFTER
-  `applyGate`, so only proposals that would otherwise have been activated are affected. Each
-  dropped one carries `applied: false, reason: "symptom_reported"` and is listed in the response as
-  `physical_symptom.suppressed_enrichments`. All-or-nothing: a symptom does not say WHICH track is
-  wrong. The hazard being closed is a symptom read as "they are frightened" and routed onto a worry
-  track.
+- **It NEVER routes to a track.** **Every** proposed enrichment for that update is dropped —
+  `applySymptomGate` (`src/classify/physicalSymptom.ts`), applied AFTER `applyGate`, so only
+  proposals that would otherwise have been activated are affected. All-or-nothing: a symptom does
+  not say WHICH track is wrong. The hazard being closed is a symptom read as "they are frightened"
+  and routed onto a worry track. **TWO reasons close the gate** (`suppressed_reason`):
+  - `symptom_reported` — a new or changed symptom was extracted (`present: true`);
+  - `symptom_unreadable` — the prompt asked for the assessment and it was still unreadable after
+    the retries (2026-12-06). An unreadable answer must not let a track through: we do not know
+    whether a symptom was reported, so we cannot know the proposals are safe. **No symptom message
+    is shown in this case** (`present` stays false, so the ordinary ack still applies) — the
+    message and the gate fail in opposite directions, on purpose.
+- **Dropped proposals ARE visible in the response**, and only there: each carries
+  `applied: false` and the `reason` above, listed under `physical_symptom.suppressed_enrichments`.
+  They are **removed from `proposed_enrichments`**, so a caller that reads only that array sees no
+  trace of them — `suppressed_enrichments` (and `symptom_detections.suppressed_track_ids`) is the
+  whole record. Nothing is applied to the plan either way.
 - **One fixed response**, from `symptom_responses` (`kind = 'self_reported'`, one row): it
   **REPLACES the ack** and sits in precedence below a child's `emergency`, above `same_day` —
   `safety > emergency > SYMPTOM > same_day > overwhelm/strain > routine > ack`. `responses[]` gains a
   third `kind: "symptom"`, `level: "self_reported"`.
 - **Audited** in `symptom_detections` (migration 144, backend-only): shaped like
   `distress_detections` minus `child_id`, plus `suppressed_track_ids` + `suppressed_reason` — the
-  only record of what did not reach the plan. A row is written when a symptom is reported **or** the
+  only record of what did not reach the plan. `user_id` is **FK `auth.users(id)` ON DELETE
+  CASCADE** (the 076 / decision-D1 convention — `public."user"` does not cover every auth uid, and
+  a rejected insert here would lose the audit silently); `event_id` is FK `user_update_events(id)`
+  ON DELETE CASCADE and is never NULL in practice, because the insert is gated on it. A row is written when a symptom is reported **or** the
   assessment was unreadable; never a silent "no symptom" row. A failed audit is logged loudly, never
   thrown.
 - **Unreadable after the retries → `present: false` MARKED `parse_failed`.** Deliberately false, not
@@ -2251,12 +2263,27 @@ moosii and financial, where the response field is present and `null` (responses 
 call, `POST /classify-update` refuses when the active prompt's `output_schema` requires `distress`
 and any of the three `distress_responses` tiers is missing, or requires `physical_symptom` and the
 `symptom_responses` row is missing (`src/classify/responseReadiness.ts`). The message names every
-missing row at once. **Why:** `orderResponses` suppresses the ack on the DETECTED level but only
+missing row at once. A SEPARATE, dedicated code covers the other configuration fault:
+**`503 classify_prompt_missing`** when the deployment has no usable active `classify_update` prompt
+row at all — the normal state of financial and onward today, where free text is deliberately off.
+It used to arrive as `500 classify_failed`; both are now 503 with their own code, so a caller can
+tell "not enabled / not seeded here" from "the AI call went wrong". Neither makes an AI call or
+writes an event row. **Why:** `orderResponses` suppresses the ack on the DETECTED level but only
 emits an item when the copy LOADED — so a missing row means a safety-tier update shows the person
 **nothing**, recorded only as a console warning. Refusing costs no tokens and writes no
 `user_update_events` row. Scoped by what the prompt ASKS FOR, never by domain, which is what keeps
 it inert on moosii (requires `distress`, has all three rows) and financial (no active prompt).
 Child health is deliberately not covered — its own gate degrades to `null`, not to silence.
+
+**The symptom tables are read ONLY when the prompt asks for them (2026-12-06).** The copy inventory
+is told what to load (`loadResponseCopyInventory({ distress, symptom })`), so on a deployment whose
+`output_schema` does not require `physical_symptom` **no request touches `symptom_responses` or
+`symptom_detections` at all** — not even to be told the table does not exist. That is what makes
+this code inert on moosii and financial before migration 144 is applied there: `expectSymptom` is
+false, so the inventory probe, `loadSymptomResponse` and the audit insert are all skipped. The
+reads still tolerate a missing table (42P01 / PGRST205) for the window between deploying and
+applying 144 on a project whose prompt DOES require the symptom — the readiness check then refuses
+with `503 response_copy_missing` rather than running without the copy.
 
 **The user-prompt label is DOMAIN-AWARE (2026-12-06, no migration).** `updateLabelFor`
 (`src/lib/childModel.ts`): **moosii keeps `PARENT UPDATE` byte-identically** (pinned by a test — the
@@ -2354,7 +2381,8 @@ Body: {
     parse_failed: boolean,        //   unreadable after retries → present FALSE, marked + audited
     suppressed_enrichments: [     //   proposals the symptom gate DROPPED (never added to the plan)
       { action, track_id, track_name, confidence, source_signal,
-        applied: false, reason: 'symptom_reported' }
+        applied: false,
+        reason: 'symptom_reported'|'symptom_unreadable' }
     ]
   } | null,
   responses: [                    // ADDED (080–083, extended 2026-12-06): support responses in
@@ -4478,6 +4506,13 @@ Body `{ "depth": "activity" | "full" }`. No default — an omitted or misspelled
   `user_settings`, `user_tracks`, children, `user_facts` also where
   `source IN ('platform_api','estimated')`, and the `"user"` onboarding columns —
   `onboarding_complete = false` (never NULL) and the three `has_seen_*` flags false.
+
+**`symptom_detections` (migration 144) is NOT yet in the `deleted` map.** `reset_test_account`
+deletes the classify subtree **by name**, from a literal list, so a new audit table has to be added
+to it; migration **145 is DRAFT and REVIEW REQUIRED** (it replaces the function) and is not part of
+144's apply. Until it lands, those rows are removed only by the `user_update_events` ON DELETE
+CASCADE — which reaches every row this backend writes, because the insert is gated on `event_id` —
+but the count is not reported and a row with a NULL `event_id` would survive a full reset.
 
 **Never touched at either depth.** `user_facts` where `source = 'seed'` (the demo outcome story),
 `demo_outcome_series` / `demo_outcome_aggregate`, identity and billing tables, the social tables,

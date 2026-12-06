@@ -220,3 +220,16 @@ the harness's assumption that the dump predates it is not. Found while building 
 arrived with the dump instead of applying them.
 **What:** one line — drop the 128 apply step and assert the dump already contains it, as the 129
 harness does. Any later harness in this family inherits the same rule.
+
+### `distress_detections.user_id` and `health_detections.user_id` have no FK
+**P3.** Measured read-only on all three projects 2026-12-06: the only FK on either audit table is
+`event_id -> user_update_events(id) ON DELETE CASCADE`. `user_id` is a bare `uuid NOT NULL`. So
+deleting an auth user leaves its distress and health audit rows behind, and nothing stops a
+typo'd uuid being written. `symptom_detections` (migration 144) closes this for the NEW table —
+`user_id` is FK `auth.users(id) ON DELETE CASCADE`, the 076 / decision-D1 convention — which
+leaves the two older siblings inconsistent with it.
+**Why it is P3 and not done here:** backfilling the FK means first proving every existing
+`user_id` is in `auth.users` (an orphan makes the `ALTER TABLE ... ADD CONSTRAINT` fail), and that
+is a data question per project, not a schema change. Also note `user_update_events.user_id` itself
+has no FK and is NULLABLE, so the whole subtree admits a uid auth.users does not know.
+**Target `auth.users`, never `public."user"`** — it does not cover every auth uid.

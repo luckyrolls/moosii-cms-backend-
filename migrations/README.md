@@ -34,7 +34,8 @@ Moosii), so financial, onward and Moosii are level at 142.
 **143 is APPLIED ON ALL THREE** (2026-12-06, three separate goes in the order financial → onward →
 Moosii), so the three projects are level again at **143**.
 **144 is DRAFT on all three** (shared, rehearsed clean on each 2026-12-06) and needs **three
-separate goes** — financial → onward → Moosii.
+separate goes** — financial → onward → Moosii. **145 is DRAFT on all three and REVIEW REQUIRED**
+(it replaces `reset_test_account`); it is **NOT part of 144's goes** and awaits a decision of its own.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2377,8 +2378,21 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   (`present OR parse_failed` — never a silent "no symptom" row, the
   `distress_detections_row_is_notable` analog), `reason_valid`, and `suppression_coherent`
   (`(cardinality(suppressed_track_ids) = 0) = (suppressed_reason IS NULL)` — the audit may not say
-  "I dropped these" without saying why, nor claim a reason with nothing dropped). FK to
-  `user_update_events` ON DELETE CASCADE; 4 indexes.
+  "I dropped these" without saying why, nor claim a reason with nothing dropped). FKs: `event_id`
+  to `user_update_events` ON DELETE CASCADE, and **`user_id` to `auth.users(id)` ON DELETE
+  CASCADE**; 4 indexes.
+  **WHY `auth.users` AND NOT `public."user"`** (asked 2026-12-06): neither sibling has ANY FK on
+  `user_id` (measured read-only on all three — only `event_id` is constrained), and
+  `public."user"` only PARTIALLY covers the auth-uid space, so a FK there would reject the audit
+  insert for exactly the users most likely to have no row — and the insert is deliberately
+  non-throwing, so the audit row would vanish SILENTLY. `auth.users` covers every signed-in user
+  and is the established convention (076, decision D1). The VERIFY asserts the FK targets
+  `auth.users` and that **no** FK targets `public."user"`.
+  **`reason_valid` accepts TWO values** — `'symptom_reported'` and `'symptom_unreadable'`
+  (Mark, 2026-12-06: an unreadable symptom answer must not let a track through either). The VERIFY
+  reads `pg_get_constraintdef` and asserts both literals are in the clause, because existence by
+  name would not catch a typo in the new value — and a rejected insert would LOSE the record of
+  what the gate dropped while the proposals stayed dropped.
   **RLS: both tables RLS-ON with NO POLICY** — backend-only, like `distress_detections` and
   `health_detections`. DELIBERATELY TIGHTER than `distress_responses`/`health_responses`, which
   carry a signed-in read policy: the copy reaches the client inside the `/classify-update` response,
@@ -2391,13 +2405,16 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **VERIFY:** both column counts; RLS on and **0 policies** on both; **anon and authenticated hold
   NOTHING** (checked per privilege per table via `has_table_privilege`) while service_role can read
   the copy and write the audit; both tables EMPTY (this file seeds nothing); all 5 semantic CHECKs
-  present AND validated by name; exactly 1 FK to `user_update_events` with `confdeltype='c'`; 4
-  named indexes.
+  present AND validated by name; the `reason_valid` clause accepts both gate reasons; exactly 1 FK
+  to `user_update_events` and exactly 1 to `auth.users`, both `confdeltype='c'`, and NONE to
+  `public."user"`; 4 named indexes.
   **REHEARSALS (2026-12-06, COMMIT->ROLLBACK, psql exit 0 each, wrote nothing):** identical VERIFY
   notice on financial, onward and Moosii — `144 VERIFY ok: symptom_responses (7 cols) +
   symptom_detections (11 cols) created EMPTY; RLS on with 0 policies on both (backend-only); anon
   and authenticated hold nothing, service_role reads the copy and writes the audit; 5 semantic CHECKs
-  validated; FK to user_update_events ON DELETE CASCADE; 4 indexes.`
+  validated (suppressed_reason accepts symptom_reported | symptom_unreadable); FK to
+  user_update_events AND to auth.users, both ON DELETE CASCADE, and none to public."user"; 4
+  indexes.` Re-rehearsed clean on all three after the FK and CHECK additions (2026-12-06).
   **INERT ON APPLY.** Nothing changes until a project seeds the response row AND its active
   `classify_update` prompt requires `physical_symptom` — neither is true anywhere today (measured
   read-only on all three, 2026-12-06: financial and onward have NO active classify_update prompt at
@@ -2405,6 +2422,52 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **TYPES REGEN REQUIRED after the MOOSII apply** (two new tables; `gen:types` reads Moosii).
   **UNDO:** `DROP TABLE public.symptom_detections; DROP TABLE public.symptom_responses;`
   **APPLY ORDER: financial -> onward -> Moosii, each on its own go.**
+
+- **145 — `reset_test_account` also clears `symptom_detections`** — **DRAFT (pending apply),
+  rehearsed clean on ALL THREE 2026-12-06.** SHARED (`moosii|financial|onward`).
+  **CLASS: *** REVIEW REQUIRED *** — it REPLACES AN EXISTING FUNCTION others rely on.**
+  ⚠ **NOT PART OF 144's GOES.** Do not apply it with 144 / onward 009 / onward 010.
+  **WHY** (asked 2026-12-06): `reset_test_account` (127) deletes the classify subtree BY NAME,
+  leaf-first, so the counts are reported and nothing depends on a cascade — invariant 5's lesson,
+  written into its own comment. Its detections loop is a LITERAL list,
+  `ARRAY['distress_detections','health_detections']`, and 144 adds a third audit table to that
+  subtree. What the gap costs TODAY is small but real: every row this backend writes has an
+  `event_id` (the insert is gated on it, `src/routes/classifyUpdate.ts`) and the FK is ON DELETE
+  CASCADE, so deleting the events one statement later does remove them — but the reset's report
+  would silently omit the table, the removal would depend on exactly the cascade this function
+  refuses to depend on, and a row with a NULL `event_id` would survive a FULL reset forever. The
+  gap is in the contract, not yet in the data.
+  **WHY A SEPARATE BLOCK AND NOT THE ARRAY:** `symptom_detections` has NO `child_id` column, and
+  the loop's shared statement is `WHERE user_id = $1 OR child_id = ANY($2)` — adding the table to
+  the array would raise **42703** on every reset. The new block is user-keyed only, `to_regclass`-
+  guarded (so it is safe on a project without 144), counted the same way, and placed in step 1
+  immediately before the events are deleted.
+  **WHAT CHANGES:** ten lines inside one function body. Same signature, same SECURITY DEFINER, same
+  `search_path`, same privileges (restated), no other statement touched, no table altered.
+  **THE GUARD IS AN EXACT md5 OF THE WHOLE LIVE BODY**, never a substring (CLAUDE.md: 118 reverted
+  115 for three days behind a `prosrc LIKE` check two bodies both satisfied). ONE known version is
+  accepted — 127's, `md5(replace(prosrc, chr(13), ''))` = **`7e1e60942f0eb69381ebc06bc2639e9c`**
+  (10,914 chars) — and **measured read-only on all three projects 2026-12-06, financial, onward and
+  Moosii all carry exactly that body**, so one expected value covers every apply. The file was
+  GENERATED from `migrations/127_test_accounts.sql` in git, whose body hashes to the same value, so
+  what runs is 127's text plus the insertion rather than a retyping. After: md5
+  **`6f18457ca39086c8466441d995c25166`** (11,649 chars), asserted by the VERIFY.
+  **PRE-CHECK:** domain in `moosii|financial|onward`; `symptom_detections` present (so **144 must
+  be applied first** — otherwise this file would install a no-op); exactly 1
+  `public.reset_test_account`; live body md5 is 127's — and a body already at the NEW md5 is
+  reported as already applied rather than rewritten.
+  **VERIFY:** new body md5 exact; the `symptom_detections` DELETE appears **exactly once** and is
+  counted in the returned report; the distress/health loop is still there (this file adds a table,
+  never removes one); identity arguments, SECURITY DEFINER and `search_path=public, pg_temp`
+  unchanged; anon/authenticated cannot EXECUTE and service_role can.
+  **REHEARSALS (2026-12-06, COMMIT->ROLLBACK, psql exit 0 each, wrote nothing):** run WITH 144 in
+  the same rolled-back transaction on financial, onward and Moosii — identical notices on all
+  three, `145 PRE-CHECK ok: ... its body is 127's known version (md5 7e1e6094...)` then
+  `145 VERIFY ok: reset_test_account body md5 6f18457c... (was 7e1e6094...); the symptom_detections
+  DELETE appears exactly once and is counted in the report; the distress/health loop is untouched;
+  signature, SECURITY DEFINER, search_path and privileges (service_role only) all unchanged.`
+  **UNDO:** re-apply 127's section (e) — the body in git is the prior version.
+  **APPLY ORDER (when it has a go): financial -> onward -> Moosii, each on its own go, 144 first.**
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
@@ -2699,8 +2762,14 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   It also refuses if an ACTIVE `classify_update` prompt already exists with DIFFERENT text, by md5,
   rather than leaving two versions of a clinical prompt in play.
   **THE PROMPT** is Mark's draft of 2026-12-06 with his four edits (safety vs fear-of-dying; the WHO
-  IS WRITING sentence; "I've lost weight without trying"; the distress/symptom boundary wording).
-  **10,343 chars, md5 `0b6370522fe8074ed3576da7ce858e66`, 0 carriage returns.** Three MANDATORY,
+  IS WRITING sentence; "I've lost weight without trying"; the distress/symptom boundary wording)
+  **plus his 2026-12-06 REPLACEMENT of the safety paragraph** — the earlier edit used "I keep
+  thinking about dying" as a NOT-safety example, which is ambiguous; it is now listed among the
+  wordings that MUST be read as safety, with three unambiguous fear-of-dying examples in its place.
+  **10,393 chars, md5 `b8cd3886bba2208f45e49871a1f4bdcd`, 0 carriage returns** (was 10,343 /
+  `0b6370522fe8074ed3576da7ce858e66`; +50 chars). **PROVEN to be the ONLY text difference:**
+  reverting just that paragraph in the committed file reproduces 10,343 chars and md5
+  `0b6370522fe8074ed3576da7ce858e66` exactly. Three MANDATORY,
   SEPARATE assessments per update: signals/proposals, distress, physical symptom.
   **NO TAXONOMY IS IN THE TEXT** — the catalogue is injected per call by `renderCatalogForPrompt`
   and hashed into `catalog_version`, so adding, renaming or excluding a track never needs a prompt
@@ -2711,7 +2780,13 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   gate, the care-team response and the audit ON.
   **Model settings mirror Moosii's row EXACTLY** — `model`, `temperature`, `max_tokens` and `scope`
   all NULL, so the provider comes from `CLASSIFY_WRITER` (default openai) rather than being pinned
-  here. Read read-only on Moosii 2026-12-06 to confirm.
+  here. Read read-only on Moosii 2026-12-06 to confirm. **WHAT THAT RESOLVES TO** (measured
+  2026-12-06, no AI call made): `CLASSIFY_WRITER` is unset in every local env file, so
+  `resolveProvider()` returns `openai`; with `model` NULL the route passes no model and the OpenAI
+  client's own `DEFAULT_MODEL = "gpt-4o"` applies (`src/llm/providers/openai.ts:6`). Moosii's
+  `classify_update` row is also model-NULL and its 82 logged calls all came back
+  **`gpt-4o-2024-08-06`**, the snapshot behind that alias — and the same snapshot served 1,566 calls
+  on Moosii as recently as 2026-12-03, so the model exists and is live.
   **VERIFY:** exactly 1 active row; `system_message` byte-identical to this file's literal (md5 and
   length reported on mismatch); **0 carriage returns** (the Windows code-page trap); `output_schema`
   identical by jsonb equality AND spelled out — requires `distress`, requires `physical_symptom`,
@@ -2727,9 +2802,9 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   onward/009 in the same transaction: `onward 010 PRE-CHECK ok: … all 3 distress_responses tiers and
   the 1 symptom_responses row present (onward/009); tracks.classifier_eligible present (143) with
   EXACTLY 2 tracks excluded (onward/008); active classify_update prompt absent; this file's
-  system_message md5 0b6370522fe8074ed3576da7ce858e66` -> `INSERT 0 1` -> `onward 010 VERIFY ok:
-  exactly 1 active classify_update prompt; system_message 10343 chars, md5
-  0b6370522fe8074ed3576da7ce858e66, 0 carriage returns, byte-identical to this file; output_schema
+  system_message md5 b8cd3886bba2208f45e49871a1f4bdcd` -> `INSERT 0 1` -> `onward 010 VERIFY ok:
+  exactly 1 active classify_update prompt; system_message 10393 chars, md5
+  b8cd3886bba2208f45e49871a1f4bdcd, 0 carriage returns, byte-identical to this file; output_schema
   identical and REQUIRES distress + physical_symptom with NO child_health anywhere;
   model/temperature/max_tokens/scope all NULL as on Moosii; no children/baby/milestone/caregiver
   framing, and child/parent/patient appear exactly once each in the sanctioned WHO IS WRITING

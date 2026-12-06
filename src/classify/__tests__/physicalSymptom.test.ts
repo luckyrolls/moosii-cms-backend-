@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SYMPTOM_KIND, SYMPTOM_GATE_REASON,
+  SYMPTOM_KIND, SYMPTOM_GATE_REASON, SYMPTOM_UNREADABLE_REASON, symptomGateReason,
   isReadablePhysicalSymptom, parsePhysicalSymptom, applySymptomGate,
 } from "../physicalSymptom";
 import { orderResponses } from "../responsePrecedence";
 import {
-  decideResponseReadiness, schemaRequires, RESPONSE_COPY_MISSING, DISTRESS_COPY_TIERS,
+  decideResponseReadiness, schemaRequires, RESPONSE_COPY_MISSING, CLASSIFY_PROMPT_MISSING,
+  DISTRESS_COPY_TIERS,
 } from "../responseReadiness";
 
 // onward free text, the symptom layer (Mark, 2026-12-06). PURE modules only — nothing here may
@@ -61,16 +62,20 @@ test("expected and UNREADABLE: present=false MARKED parse_failed, never a silent
 
 const P = (id: string) => ({ track_id: id, applied: false, confidence: 0.9 });
 
+// The gate takes the WHOLE result, because `present` and `parse_failed` both close it.
+const S = (present: boolean, parse_failed = false) => ({ present, parse_failed });
+
 test("no symptom: every proposal survives untouched, and the gate reports it did not fire", () => {
   const props = [P("t1"), P("t2")];
-  const out = applySymptomGate(props, false);
+  const out = applySymptomGate(props, S(false));
   assert.deepEqual(out.kept, props);
   assert.deepEqual(out.dropped, []);
+  assert.equal(out.reason, null);
   assert.equal(out.fired, false);
 });
 
 test("symptom present: ALL proposals are dropped, each stamped with the reason", () => {
-  const out = applySymptomGate([P("t1"), P("t2"), P("t3")], true);
+  const out = applySymptomGate([P("t1"), P("t2"), P("t3")], S(true));
   assert.deepEqual(out.kept, [], "nothing may survive — it is all-or-nothing by decision");
   assert.equal(out.dropped.length, 3);
   for (const d of out.dropped) {
@@ -78,23 +83,73 @@ test("symptom present: ALL proposals are dropped, each stamped with the reason",
     assert.equal(d.reason, SYMPTOM_GATE_REASON);
   }
   assert.deepEqual(out.dropped.map((d) => d.track_id), ["t1", "t2", "t3"], "order and ids preserved for the audit row");
+  assert.equal(out.reason, SYMPTOM_GATE_REASON);
   assert.equal(out.fired, true);
 });
 
-test("symptom present with nothing to drop: kept empty, and fired is FALSE", () => {
-  // `fired` means the gate actually removed something — it drives the warning log and the audit
-  // row's suppressed_reason, and a symptom-only update with no proposals must not claim a
-  // suppression that did not happen.
-  const out = applySymptomGate([], true);
+test("an UNREADABLE assessment closes the gate too, with its OWN reason", () => {
+  // Mark, 2026-12-06: an unreadable symptom answer must not let a track through. We do not know
+  // whether a symptom was reported, so we cannot know the proposals are safe.
+  const out = applySymptomGate([P("t1"), P("t2")], S(false, true));
+  assert.deepEqual(out.kept, [], "a track must NOT get through on an unreadable assessment");
+  assert.equal(out.dropped.length, 2);
+  for (const d of out.dropped) {
+    assert.equal(d.applied, false);
+    assert.equal(d.reason, SYMPTOM_UNREADABLE_REASON);
+  }
+  assert.equal(out.reason, SYMPTOM_UNREADABLE_REASON);
+  assert.equal(out.fired, true);
+  assert.notEqual(SYMPTOM_UNREADABLE_REASON, SYMPTOM_GATE_REASON,
+    "the audit must be able to tell the two causes apart");
+});
+
+test("the unreadable path is reached from the real parse, not just by hand", () => {
+  // parsePhysicalSymptom is the only producer; prove the two functions compose as the route uses
+  // them, so a change to the marked default cannot quietly re-open the gate.
+  const parsed = parsePhysicalSymptom({ present: "yes" }, true);
+  assert.equal(parsed.present, false);
+  assert.equal(parsed.parse_failed, true);
+  const out = applySymptomGate([P("t1")], parsed);
   assert.deepEqual(out.kept, []);
-  assert.deepEqual(out.dropped, []);
-  assert.equal(out.fired, false);
+  assert.equal(out.reason, SYMPTOM_UNREADABLE_REASON);
+});
+
+test("symptomGateReason: reported outranks unreadable, and clean means null", () => {
+  assert.equal(symptomGateReason(S(false)), null);
+  assert.equal(symptomGateReason(S(true)), SYMPTOM_GATE_REASON);
+  assert.equal(symptomGateReason(S(false, true)), SYMPTOM_UNREADABLE_REASON);
+  assert.equal(symptomGateReason(S(true, true)), SYMPTOM_GATE_REASON,
+    "unreachable via parsePhysicalSymptom, but the precedence is written down");
+});
+
+test("gate fires with nothing to drop: kept empty, reason set, and fired is FALSE", () => {
+  // `fired` means the gate actually removed something — it drives the warning log and the audit
+  // row's suppressed_reason, and an update with no proposals must not claim a suppression that
+  // did not happen (the 144 CHECK symptom_detections_suppression_coherent enforces the same).
+  for (const sym of [S(true), S(false, true)]) {
+    const out = applySymptomGate([], sym);
+    assert.deepEqual(out.kept, []);
+    assert.deepEqual(out.dropped, []);
+    assert.equal(out.fired, false);
+  }
 });
 
 test("the gate does not mutate its input", () => {
   const props = [P("t1")];
-  applySymptomGate(props, true);
+  applySymptomGate(props, S(true));
+  applySymptomGate(props, S(false, true));
   assert.deepEqual(props, [{ track_id: "t1", applied: false, confidence: 0.9 }]);
+});
+
+test("migration 144 accepts BOTH gate reasons on suppressed_reason", () => {
+  // The audit insert is deliberately non-throwing, so a CHECK that rejected the new value would
+  // LOSE the record of what the gate dropped, silently, while the proposals stayed dropped.
+  const sql = readFileSync(join(__dirname, "../../../migrations/144_symptom_responses_detections.sql"), "utf8");
+  const def = sql.slice(sql.indexOf("CONSTRAINT symptom_detections_reason_valid"));
+  const clause = def.slice(0, def.indexOf("),") + 1);
+  for (const r of [SYMPTOM_GATE_REASON, SYMPTOM_UNREADABLE_REASON]) {
+    assert.ok(clause.includes(`'${r}'`), `the reason CHECK must accept ${r} — clause is ${clause}`);
+  }
 });
 
 // ---------------------------------------------------------------- precedence -----------------
@@ -147,6 +202,22 @@ test("ack suppression follows the DETECTED symptom, not whether the copy loaded"
   });
   assert.equal(r.ackAllowed, false);
   assert.deepEqual(r.responses, []);
+});
+
+test("an UNREADABLE symptom shows NO symptom message and leaves the ack in place", () => {
+  // The gate closes (see above) but the MESSAGE does not fire: telling someone to contact their
+  // care team about a symptom they never reported is its own harm. `present` stays false, so
+  // orderResponses is reached exactly as it is for a clean no-symptom update. The person gets the
+  // ordinary ack; what they do NOT get is a track added on an assessment nobody could read.
+  const parsed = parsePhysicalSymptom("not json at all", true);
+  assert.equal(parsed.parse_failed, true);
+  const r = orderResponses({
+    distressTier: "none", distressResponse: null,
+    healthBand: null, healthResponse: null,
+    symptomPresent: parsed.present, symptomResponse: COPY,
+  });
+  assert.equal(r.ackAllowed, true, "an unreadable assessment is not a detection");
+  assert.deepEqual(r.responses, [], "no 'contact your care team' on a JSON glitch");
 });
 
 test("no symptom: existing behaviour is byte-identical — ack still allowed, no extra item", () => {
@@ -268,8 +339,66 @@ test("the audit row is written on a reported symptom OR an unreadable one", () =
   assert.ok(/SYMPTOM AUDIT WRITE FAILED/.test(ROUTE), "a failed audit is logged loudly, never thrown");
 });
 
+test("the route hands the gate the WHOLE result, never just .present", () => {
+  // Passing a boolean is exactly the collapse that let an unreadable assessment through.
+  assert.ok(ROUTE.includes("applySymptomGate(gated.proposed_enrichments, symptom)"));
+  assert.ok(!ROUTE.includes("applySymptomGate(gated.proposed_enrichments, symptom.present)"));
+  assert.ok(ROUTE.includes("suppressed_reason: symptomGate.fired ? symptomGate.reason : null"),
+    "the reason is derived by the gate and never re-decided at the insert");
+});
+
+// ------------------------------------------------- inert before migration 144 ---------------
+// Mark, 2026-12-06: with this commit deployed on Moosii and financial BEFORE 144 is applied there,
+// NO request may read or write symptom_responses or symptom_detections. Both tables are reached
+// only behind a schema check, and neither project's active prompt requires physical_symptom.
+
+test("symptom_responses is read ONLY when the prompt's schema asks for the symptom", () => {
+  assert.ok(ROUTE.includes('loadResponseCopyInventory({ distress: requiresDistress, symptom: expectSymptom })'),
+    "the inventory must be told what to read, not read everything");
+  assert.ok(ROUTE.includes("if (need.symptom) {"), "the symptom_responses probe must sit behind need.symptom");
+  // Every reference to the table is inside a conditional branch: the two loaders, nowhere else.
+  const hits = ROUTE.split('from("symptom_responses")').length - 1;
+  assert.equal(hits, 2, `symptom_responses is referenced ${hits} times; expected 2 (the inventory probe and loadSymptomResponse)`);
+  assert.ok(ROUTE.includes("const symptomResponse = symptom.present ? await loadSymptomResponse() : null"),
+    "the copy is fetched only once a symptom was actually detected");
+});
+
+test("expectSymptom is false unless output_schema requires it — so Moosii reads neither table", () => {
+  assert.ok(ROUTE.includes('const expectSymptom = schemaRequires(promptRow.output_schema, "physical_symptom")'));
+  // Moosii's live schema requires distress and child_health, NOT physical_symptom (measured
+  // read-only on all three projects, 2026-12-06).
+  const moosiiSchema = { required: ["relevant", "signals", "proposed_enrichments", "distress", "child_health"] };
+  assert.equal(schemaRequires(moosiiSchema, "physical_symptom"), false);
+  assert.equal(schemaRequires(moosiiSchema, "distress"), true);
+  // ...and with that false, parse/gate/audit all stand down.
+  const parsed = parsePhysicalSymptom({ present: true, evidence_span: "a lump" }, false);
+  assert.deepEqual(parsed, { present: false, evidence_span: "", parse_failed: false },
+    "a model that volunteers the field anyway must not switch the layer on");
+  assert.equal(applySymptomGate([P("t1")], parsed).fired, false);
+});
+
+test("the symptom audit is written ONLY when the prompt asked for the assessment", () => {
+  assert.ok(ROUTE.includes("if (eventId && expectSymptom && (symptom.present || symptom.parse_failed)) {"),
+    "the only insert into symptom_detections is gated on expectSymptom");
+  const hits = ROUTE.split('from("symptom_detections")').length - 1;
+  assert.equal(hits, 1, `symptom_detections is referenced ${hits} times; expected exactly 1`);
+});
+
+test("no active classify_update prompt is its own 503, not a 500", () => {
+  // The normal state of financial and onward today: free text is simply not enabled there.
+  assert.equal(CLASSIFY_PROMPT_MISSING, "classify_prompt_missing");
+  assert.notEqual(CLASSIFY_PROMPT_MISSING, RESPONSE_COPY_MISSING);
+  assert.ok(ROUTE.includes("export class ClassifyPromptMissingError"));
+  assert.ok(ROUTE.includes("readonly code = CLASSIFY_PROMPT_MISSING"));
+  assert.ok(ROUTE.includes("if (e instanceof ResponseCopyMissingError || e instanceof ClassifyPromptMissingError) {"),
+    "both configuration faults answer with their own code and status");
+  assert.ok(!/throw new Error\(`No active classify_update prompt row/.test(ROUTE),
+    "the generic throw is gone — it used to arrive as 500 classify_failed");
+});
+
 test("SYMPTOM_KIND is the one key used everywhere", () => {
   assert.equal(SYMPTOM_KIND, "self_reported");
   assert.equal(SYMPTOM_GATE_REASON, "symptom_reported");
+  assert.equal(SYMPTOM_UNREADABLE_REASON, "symptom_unreadable");
   assert.ok(!/"self_reported"/.test(ROUTE), "the route must use SYMPTOM_KIND, never the literal");
 });

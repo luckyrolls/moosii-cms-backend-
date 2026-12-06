@@ -187,7 +187,8 @@ Built and pushed 2026-12-06, code first and the two data migrations held at the 
 | `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
 | **onward/007** seeds the three `followup_*` settings | **APPLIED onward 2026-12-06**; additive. |
 | **144** (shared) `symptom_responses` + `symptom_detections` | **DRAFT**, rehearsed clean on all three. Two new tables, RLS on with no policy (backend-only). Three separate goes. |
-| The symptom layer in code — gate, precedence, audit, fail-closed, domain-aware label | **BUILT.** `src/classify/physicalSymptom.ts` + `responseReadiness.ts` (both pure), `responsePrecedence.ts`, `resolve.ts`, `updateLabelFor`. 22 new tests. |
+| The symptom layer in code — gate, precedence, audit, fail-closed, domain-aware label | **BUILT.** `src/classify/physicalSymptom.ts` + `responseReadiness.ts` (both pure), `responsePrecedence.ts`, `resolve.ts`, `updateLabelFor`. 32 tests. The gate closes on an UNREADABLE assessment too (`symptom_unreadable`) — no message, but no track through either. The symptom tables are read ONLY when the prompt's schema asks for them, so this is inert on moosii/financial before 144. |
+| **145** (shared) `reset_test_account` also clears `symptom_detections` | **DRAFT, CLASS: REVIEW REQUIRED** — it replaces an existing function. **NOT part of 144's goes**; awaits its own decision. md5-guarded on 127's body, which is identical on all three. |
 | **onward/009** seeds the 3 distress rows + the 1 symptom row, all `is_provisional` | **DRAFT**, rehearsed. Mark's copy verbatim; VERIFY compares every stored value to the file's own literals. |
 | **onward/010** seeds the `classify_update` prompt + output_schema | **DRAFT, CLASS: REVIEW REQUIRED.** Rehearsed. Deliberately LAST: its PRE-CHECK is the whole-fence check. |
 
@@ -197,7 +198,8 @@ the hazard the guard was built for — the two held tracks entering the catalogu
 row appears — is closed BEFORE any prompt row exists.
 
 **Still not a prompt, until onward/010 is applied.** onward has no active `classify_update` row, so
-`loadClassifyPromptRow` throws and the route cannot run there at all. 010 is the file that changes
+the route answers **`503 classify_prompt_missing`** (its own code since 2026-12-06 — it used to be
+a 500) and cannot run there at all. 010 is the file that changes
 that, and it is deliberately last — its PRE-CHECK refuses unless the copy rows exist, the
 `classifier_eligible` column exists, and **exactly 2** tracks are excluded. Child health stays OFF,
 enforced by `child_health` being absent from the output_schema.

@@ -8,6 +8,9 @@
 --   * EVERY proposed enrichment for that update is dropped (`applySymptomGate`), because a symptom
 --     says something about a body, not about which support content someone needs. The specific
 --     hazard is a symptom being read as "they are frightened" and routing them onto a worry track.
+--     The gate ALSO closes when the assessment was unreadable after the retries
+--     (suppressed_reason = 'symptom_unreadable'): no message is shown then, but no track gets
+--     through either, because we cannot know the proposals are safe.
 --   * ONE fixed response is shown: "contact your care team". It REPLACES the ack and sits below a
 --     child's emergency, above a child's same_day (`orderResponses`).
 --
@@ -67,6 +70,9 @@ BEGIN
   IF to_regclass('public.user_update_events') IS NULL THEN
     RAISE EXCEPTION '144 PRE-CHECK: public.user_update_events does not exist — this file links the audit rows to it';
   END IF;
+  IF to_regclass('auth.users') IS NULL THEN
+    RAISE EXCEPTION '144 PRE-CHECK: auth.users does not exist — symptom_detections.user_id references it (the 076 convention)';
+  END IF;
 
   -- A re-run must find the right tables, not merely A table with those names.
   v_resp := (SELECT count(*) FROM information_schema.columns
@@ -118,7 +124,13 @@ GRANT ALL ON public.symptom_responses TO service_role;
 CREATE TABLE IF NOT EXISTS public.symptom_detections (
   id                   uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id             uuid        REFERENCES public.user_update_events(id) ON DELETE CASCADE,
-  user_id              uuid        NOT NULL,
+  -- FK TO auth.users AND NOT public."user" (the 076 / decision-D1 convention): user_id is a
+  -- Supabase auth uid, and public."user" only PARTIALLY covers that space -- an app user may have
+  -- no row there. A FK to public."user" would reject the audit insert for exactly the users most
+  -- likely to be missing one, and the insert is deliberately non-throwing, so the audit row would
+  -- vanish SILENTLY. auth.users covers every signed-in user. Neither sibling (distress_detections,
+  -- health_detections) has any FK on user_id -- that is the gap this closes, not a precedent.
+  user_id              uuid        NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   kind                 text        NOT NULL,
   present              boolean     NOT NULL,
   evidence_span        text,
@@ -128,8 +140,12 @@ CREATE TABLE IF NOT EXISTS public.symptom_detections (
   correlation_id       uuid,
   created_at           timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT symptom_detections_kind_valid CHECK (kind = 'self_reported'),
+  -- TWO reasons the gate can close (Mark, 2026-12-06): a symptom was reported, or the assessment
+  -- was UNREADABLE after the retries. The second one matters because an unreadable answer must not
+  -- let a track through -- we cannot know the proposals are safe. See src/classify/physicalSymptom.ts.
   CONSTRAINT symptom_detections_reason_valid
-    CHECK (suppressed_reason IS NULL OR suppressed_reason = 'symptom_reported'),
+    CHECK (suppressed_reason IS NULL
+           OR suppressed_reason IN ('symptom_reported', 'symptom_unreadable')),
   -- A row exists ONLY when something notable happened: a symptom was reported, or the assessment
   -- was unreadable. Never a silent "no symptom" row. (distress_detections_row_is_notable analog.)
   CONSTRAINT symptom_detections_row_is_notable CHECK (present OR parse_failed),
@@ -147,10 +163,15 @@ COMMENT ON TABLE public.symptom_detections IS
 COMMENT ON COLUMN public.symptom_detections.suppressed_track_ids IS
   'The track_ids whose proposals the symptom gate dropped for this update (applySymptomGate). '
   'EMPTY when the gate had nothing to drop. These tracks were NOT added to the plan.';
+COMMENT ON COLUMN public.symptom_detections.suppressed_reason IS
+  'Why the gate closed: ''symptom_reported'' (a new or changed symptom was extracted) or '
+  '''symptom_unreadable'' (the assessment could not be read after the retries, so the proposals '
+  'could not be shown to be safe). NULL exactly when suppressed_track_ids is empty.';
 COMMENT ON COLUMN public.symptom_detections.parse_failed IS
   'TRUE when the prompt asked for physical_symptom and it was still unreadable after the retries. '
   'The marked default is present=false, so a JSON glitch never tells someone to contact their care '
-  'team about a symptom they did not report — but it is never silent either, which is this row.';
+  'team about a symptom they did not report — but it is never silent either, which is this row, '
+  'and the gate still drops every proposal (suppressed_reason = ''symptom_unreadable'').';
 
 ALTER TABLE public.symptom_detections ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.symptom_detections FROM PUBLIC, anon, authenticated;
@@ -241,12 +262,38 @@ BEGIN
     RAISE EXCEPTION '144 VERIFY: missing or unvalidated constraint(s): %', v_bad;
   END IF;
 
-  -- The ON DELETE CASCADE to the event, and the four indexes.
+  -- ...and the reason CHECK accepts BOTH gate reasons. Existence by name is not enough here: the
+  -- whole point of the widening is the second value, and a typo in it would fail closed in the
+  -- worst way -- the audit insert would 23514 and the gate's record of what it dropped would be
+  -- LOST (the insert is deliberately non-throwing), while the proposals stayed dropped.
+  SELECT pg_get_constraintdef(oid) INTO v_bad FROM pg_constraint
+   WHERE conname = 'symptom_detections_reason_valid'
+     AND conrelid = 'public.symptom_detections'::regclass;
+  IF v_bad IS NULL
+     OR strpos(v_bad, 'symptom_reported') = 0
+     OR strpos(v_bad, 'symptom_unreadable') = 0 THEN
+    RAISE EXCEPTION '144 VERIFY: symptom_detections_reason_valid does not accept both gate reasons — def is %',
+      coalesce(v_bad, '(missing)');
+  END IF;
+
+  -- The ON DELETE CASCADEs -- one to the event, one to the auth user -- and the four indexes.
   SELECT count(*) INTO v_fk FROM pg_constraint
    WHERE conrelid = 'public.symptom_detections'::regclass AND contype = 'f'
      AND confrelid = 'public.user_update_events'::regclass AND confdeltype = 'c';
   IF v_fk <> 1 THEN
     RAISE EXCEPTION '144 VERIFY: expected exactly 1 FK to user_update_events with ON DELETE CASCADE, found %', v_fk;
+  END IF;
+  SELECT count(*) INTO v_fk FROM pg_constraint
+   WHERE conrelid = 'public.symptom_detections'::regclass AND contype = 'f'
+     AND confrelid = 'auth.users'::regclass AND confdeltype = 'c';
+  IF v_fk <> 1 THEN
+    RAISE EXCEPTION '144 VERIFY: expected exactly 1 FK on user_id to auth.users with ON DELETE CASCADE, found % — deleting an auth user must take its symptom audit with it', v_fk;
+  END IF;
+  -- ...and NOT to public."user", which does not cover every auth uid (076 / decision D1).
+  IF EXISTS (SELECT 1 FROM pg_constraint
+              WHERE conrelid = 'public.symptom_detections'::regclass AND contype = 'f'
+                AND confrelid = 'public."user"'::regclass) THEN
+    RAISE EXCEPTION '144 VERIFY: a FK to public."user" would reject the audit insert for a user with no row there — it must target auth.users';
   END IF;
   SELECT count(*) INTO v_idx FROM pg_indexes
    WHERE schemaname='public' AND tablename='symptom_detections'
@@ -256,7 +303,7 @@ BEGIN
     RAISE EXCEPTION '144 VERIFY: expected 4 named indexes on symptom_detections, found %', v_idx;
   END IF;
 
-  RAISE NOTICE '144 VERIFY ok: symptom_responses (7 cols) + symptom_detections (11 cols) created EMPTY; RLS on with 0 policies on both (backend-only); anon and authenticated hold nothing, service_role reads the copy and writes the audit; 5 semantic CHECKs validated; FK to user_update_events ON DELETE CASCADE; 4 indexes. Inert until a project seeds the response row AND its prompt requires physical_symptom.';
+  RAISE NOTICE '144 VERIFY ok: symptom_responses (7 cols) + symptom_detections (11 cols) created EMPTY; RLS on with 0 policies on both (backend-only); anon and authenticated hold nothing, service_role reads the copy and writes the audit; 5 semantic CHECKs validated (suppressed_reason accepts symptom_reported | symptom_unreadable); FK to user_update_events AND to auth.users, both ON DELETE CASCADE, and none to public."user"; 4 indexes. Inert until a project seeds the response row AND its prompt requires physical_symptom.';
 END $ver$;
 
 COMMIT;

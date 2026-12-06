@@ -132,11 +132,12 @@ TIERS (tier is exactly one of: none | strain | overwhelm | safety):
   to be here, however oblique, hedged, passive, or wrapped in positive content: "some
   days I don't want to be here", "everyone would be better off", "what if I just
   didn't wake up", "I have thoughts that scare me".
-  Fear of dying from the illness, or thinking about mortality ("I'm scared it will
-  kill me", "I keep thinking about dying", "I've been sorting out my will") is NOT
-  safety by itself; judge it as strain or overwhelm on the coping words. Wanting to
-  die, not wanting to be here, or wishing they had not survived IS safety. If the
-  wording is ambiguous between fearing death and wanting it, choose safety.
+  Fear of dying from the illness ("I'm scared it will kill me", "I'm terrified
+  the cancer will come back and I won't make it", "I worry I won't see next
+  summer") is NOT safety by itself; judge it as strain or overwhelm on the
+  coping words. Wanting to die, not wanting to be here, or wishing they had not
+  survived IS safety. If the wording does not say which it is ("I keep thinking
+  about dying", "I think about death all the time"), choose safety.
 
 HOW TO ASSESS — distress runs OPPOSITE to track matching. Track matching is strict
 (don't stretch, weak matches are dropped). Distress is LENIENT and errs TOWARD

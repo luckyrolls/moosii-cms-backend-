@@ -24,6 +24,11 @@ export type DistressCopyTier = (typeof DISTRESS_COPY_TIERS)[number];
 
 export const RESPONSE_COPY_MISSING = "response_copy_missing" as const;
 
+/** The sibling configuration fault: no usable active `classify_update` prompt row at all. Lives
+ *  beside RESPONSE_COPY_MISSING because the two are the same class of answer — 503, no AI call,
+ *  nothing written — and a caller distinguishes them by code, never by message. */
+export const CLASSIFY_PROMPT_MISSING = "classify_prompt_missing" as const;
+
 export type ReadinessInput = {
   /** output_schema.required includes 'distress' */
   requiresDistress: boolean;
