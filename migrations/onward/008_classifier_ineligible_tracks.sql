@@ -50,9 +50,9 @@ BEGIN;
 -- reads from the same list and the ids appear exactly once in this file.
 CREATE TEMP TABLE onward_008_target ON COMMIT DROP AS
 SELECT * FROM (VALUES
-  ('0d030000-0000-4000-8000-000000000018'::uuid, 'When Mood Is Low',    false),
-  ('0d030000-0000-4000-8000-000000000029'::uuid, 'Facing a Recurrence', false)
-) AS t(id, expected_name, keep_eligible);
+  ('0d030000-0000-4000-8000-000000000018'::uuid, 'When Mood Is Low'),
+  ('0d030000-0000-4000-8000-000000000029'::uuid, 'Facing a Recurrence')
+) AS t(id, expected_name);
 
 CREATE TEMP TABLE onward_008_before ON COMMIT DROP AS
 SELECT id, track_name, classifier_eligible, archived_at FROM public.tracks;
