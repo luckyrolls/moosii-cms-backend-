@@ -33,11 +33,11 @@ BOTH** (financial 2026-12-02, Moosii 2026-12-03), so the two projects are level 
 Moosii), so financial, onward and Moosii are level at 142.
 **143 is APPLIED ON ALL THREE** (2026-12-06, three separate goes in the order financial → onward →
 Moosii), so the three projects are level again at **143**.
-**144 and 145 are APPLIED ON FINANCIAL** (2026-12-06, Go A — 144 then 145 in one go) and remain
-**DRAFT on onward and Moosii**; each remaining project is its own go, in the order onward → Moosii.
-**145 was REVIEWED AND APPROVED by the planning chat (2026-12-06)** and now travels WITH 144, 144
-first — it replaces `reset_test_account`, so it is still a function replacement and its md5 guard
-is what makes that safe.
+**144 and 145 are APPLIED ON ALL THREE** (2026-12-06 — Go A financial, Go B onward, Go D Moosii;
+144 first, then 145, in each go), so the three projects are level again at **145**.
+**145 was REVIEWED AND APPROVED by the planning chat (2026-12-06)** and travelled WITH 144 — it
+replaces `reset_test_account`, so it is still a function replacement and its md5 guard (one known
+prior body, identical on all three) is what made that safe.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -58,7 +58,7 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 143** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 and 143 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06) + 009 DRAFT + 010 DRAFT** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06) + 009 APPLIED (2026-12-06, Go B) + 010 APPLIED (2026-12-06, Go C)** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
@@ -2354,7 +2354,7 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **APPLY ORDER WAS: financial -> onward -> Moosii, each on its own go** (Mark, 2026-12-06).
 
 - **144 — the self-reported physical-symptom layer: `symptom_responses` + `symptom_detections`** —
-  **APPLIED FINANCIAL (2026-12-06, Go A); DRAFT on onward and Moosii.** SHARED
+  **APPLIED ON ALL THREE (2026-12-06 — financial Go A, onward Go B, Moosii Go D).** SHARED
   (`moosii|financial|onward`). ADDITIVE: two NEW tables and nothing else — no column on an existing
   table, no trigger, no data, no change to any existing object.
   **WHY** (Mark, 2026-12-06): onward's free text comes from adults living after cancer, and a
@@ -2432,9 +2432,29 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   absent`, then the VERIFY notice above verbatim. Independent post-check: `symptom_responses` 0
   rows, `symptom_detections` 0 rows, 0 policies across both. INERT as predicted — financial still
   has no active `classify_update` prompt, so no request touches either table.
+  **ONWARD APPLY (2026-12-06, Go B — 144, then 145, then onward/009).** Identity confirmed:
+  system_identifier **7709921036448056681**, PG **17.12**, domain row `onward`, `demo_mode='true'`.
+  Pre-state: both tables ABSENT, `reset_test_account` at `7e1e6094...`, `distress_responses` 0 rows.
+  `psql exit 0`; `144 PRE-CHECK ok: domain=onward, ...` then the VERIFY notice above verbatim.
+  Post-check after the whole go: `symptom_responses` 1 row, `symptom_detections` 0, 0 policies.
+  **MOOSII APPLY (2026-12-06, Go D — 144 then 145).** Identity confirmed: system_identifier
+  **7481590244898220655**, PG **15.8**, domain row `moosii`. Pre-state: both tables ABSENT,
+  `reset_test_account` at `7e1e6094...`, 1 active `classify_update` prompt. `psql exit 0`;
+  `144 PRE-CHECK ok: domain=moosii, ...` then the VERIFY notice above verbatim. Post-check: both
+  tables 0 rows, 0 policies. **STILL INERT ON MOOSII** — its active prompt's `output_schema.required`
+  is `["relevant","signals","proposed_enrichments","distress","child_health"]`, with NO
+  `physical_symptom`, so `expectSymptom` is false and neither table is read or written (measured
+  read-only after the apply). **TYPES REGENERATED in the same pass** (`npm run gen:types`): the diff
+  is +82 lines and nothing else — `symptom_detections` and `symptom_responses` only. The `auth.users`
+  FK does not appear under `Relationships` because the generator lists `public`-schema relationships
+  only; the `user_update_events` one does. The three `(db as any)` bridges in
+  `src/routes/classifyUpdate.ts`, which existed ONLY because these two tables were missing from the
+  generated types, were DROPPED in the same pass (`npx tsc --noEmit` clean, `npm test` 892/781
+  pass/111 skipped/0 fail).
 
 - **145 — `reset_test_account` also clears `symptom_detections`** — **APPLIED FINANCIAL
-  (2026-12-06, Go A); DRAFT on onward and Moosii.** SHARED (`moosii|financial|onward`).
+  ON ALL THREE (2026-12-06 — financial Go A, onward Go B, Moosii Go D).** SHARED
+  (`moosii|financial|onward`).
   **CLASS: *** REVIEW REQUIRED *** — it REPLACES AN EXISTING FUNCTION others rely on.**
   **REVIEWED AND APPROVED by the planning chat (2026-12-06)**, and it now travels WITH 144 —
   144 FIRST, then 145, in the same go per project.
@@ -2484,6 +2504,12 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   reset_test_account and its body is 127's known version (md5 7e1e60942f0eb69381ebc06bc2639e9c)`,
   then the VERIFY notice above verbatim. Independent post-check: body md5 now
   **`6f18457ca39086c8466441d995c25166`** and the body names `symptom_detections`.
+  **ONWARD APPLY (2026-12-06, Go B, immediately after 144)** and **MOOSII APPLY (2026-12-06,
+  Go D, immediately after 144).** `psql exit 0` on both; the PRE-CHECK matched 127's body
+  (`7e1e6094...`) on each — the one expected prior value held on all three projects, as measured —
+  and the VERIFY notice above came back verbatim, differing only in the domain. Post-check on each:
+  body md5 **`6f18457ca39086c8466441d995c25166`**. All three projects now report
+  `symptom_detections` in the reset's `deleted` map, at both depths.
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
@@ -2720,8 +2746,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `UPDATE public.tracks SET classifier_eligible = true WHERE id IN
   ('0d030000-0000-4000-8000-000000000018','0d030000-0000-4000-8000-000000000029');`
 
-- **onward/009 — the provisional response copy: 3 distress rows + 1 symptom row** — **DRAFT
-  (pending apply), rehearsed onward 2026-12-06.** *** ONWARD ONLY ***. ADDITIVE: two
+- **onward/009 — the provisional response copy: 3 distress rows + 1 symptom row** — **APPLIED
+  onward (2026-12-06, Go B, after 144 and 145).** *** ONWARD ONLY ***. ADDITIVE: two
   `INSERT … ON CONFLICT DO NOTHING`, four rows, no DDL, no parameters.
   **WHY.** onward's `distress_responses` and `symptom_responses` are EMPTY, and the fail-closed
   check refuses to run a prompt that asks for an assessment whose copy is missing. It refuses
@@ -2762,11 +2788,16 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   message and every resources value byte-identical to this file's own literals; all 4 rows
   is_provisional = true; the symptom row's resources are [] as intended.`
   **NO TYPES REGEN** — rows, not columns.
+  **APPLY (onward, 2026-12-06, Go B).** `psql exit 0`; the PRE-CHECK and VERIFY notices came back
+  exactly as rehearsed (quoted above), `INSERT 0 3` + `INSERT 0 1`. Post-check read-only:
+  `distress_responses` 3 rows, `symptom_responses` 1 row. The fail-closed check in
+  `/classify-update` is now satisfied on onward.
   **UNDO:** `DELETE FROM public.distress_responses WHERE tier IN ('strain','overwhelm','safety');
   DELETE FROM public.symptom_responses WHERE kind = 'self_reported';` (onward only).
 
-- **onward/010 — the `classify_update` prompt: free text goes LIVE on the demo** — **DRAFT (pending
-  apply), rehearsed onward 2026-12-06. CLASS: REVIEW REQUIRED** (clinical prompt).
+- **onward/010 — the `classify_update` prompt: free text goes LIVE on the demo** — **APPLIED
+  onward (2026-12-06, Go C). CLASS: REVIEW REQUIRED** (clinical prompt) — approved by the planning
+  chat on two stated conditions, both evidenced before the apply (see APPLY below).
   *** ONWARD ONLY ***. One `INSERT` into `prompts`. **DELIBERATELY LAST of the whole fence** —
   before it, `loadClassifyPromptRow` is a `.single()` on the active row and throws, so the route
   cannot run on onward at all.
@@ -2830,6 +2861,24 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   clinical owner (invariant 11), as is onward/009's copy. Record changes in
   `docs/provisional-clinical-decisions.md`.
   **NO TYPES REGEN** — a row, not a column.
+  **APPLY (onward, 2026-12-06, Go C).** The planning chat's two conditions were evidenced FIRST:
+  (1) the ONLY text difference from the approved md5 `0b6370522fe8074ed3576da7ce858e66` is Mark's
+  step-1 safety paragraph — reverting just that paragraph reproduces that md5 and 10,343 chars
+  byte-exactly, so nothing else moved; and (2) the model exists — `ai_generation_log` on Moosii
+  (read-only) shows all 82 `classify_update` calls served by `gpt-4o-2024-08-06`, 1,566 calls on
+  that snapshot as recently as 2026-12-03, and NO live AI call was made to check. The file was also
+  confirmed clean against HEAD immediately before the apply, so what ran is what is in git.
+  `psql exit 0`; `onward 010 PRE-CHECK ok: ... active classify_update prompt absent; this file's
+  system_message md5 b8cd3886bba2208f45e49871a1f4bdcd` -> `INSERT 0 1` -> `onward 010 VERIFY ok:
+  exactly 1 active classify_update prompt; system_message 10393 chars, md5
+  b8cd3886bba2208f45e49871a1f4bdcd, 0 carriage returns, byte-identical to this file; output_schema
+  identical and REQUIRES distress + physical_symptom with NO child_health anywhere;
+  model/temperature/max_tokens/scope all NULL as on Moosii; no children/baby/milestone/caregiver
+  framing, and child/parent/patient appear exactly once each in the sanctioned WHO IS WRITING
+  sentence; neither excluded track is named. Free-text updates are now LIVE on the onward demo.`
+  **ONWARD'S FREE-TEXT FENCE IS NOW COMPLETE AND THE ROUTE IS LIVE THERE** — the layer is no longer
+  inert on onward, and onward alone: financial still has no active `classify_update` prompt, and
+  Moosii's does not require `physical_symptom`.
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type='classify_update';` (onward only).
 
 Prompt track:

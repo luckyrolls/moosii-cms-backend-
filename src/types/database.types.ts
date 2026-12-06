@@ -4675,6 +4675,88 @@ export type Database = {
         };
         Relationships: [];
       };
+      symptom_detections: {
+        Row: {
+          correlation_id: string | null;
+          created_at: string;
+          event_id: string | null;
+          evidence_span: string | null;
+          id: string;
+          kind: string;
+          parse_failed: boolean;
+          present: boolean;
+          suppressed_reason: string | null;
+          suppressed_track_ids: string[];
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          correlation_id?: string | null;
+          created_at?: string;
+          event_id?: string | null;
+          evidence_span?: string | null;
+          id?: string;
+          kind: string;
+          parse_failed?: boolean;
+          present: boolean;
+          suppressed_reason?: string | null;
+          suppressed_track_ids?: string[];
+          user_id: string;
+        };
+        Update: {
+          correlation_id?: string | null;
+          created_at?: string;
+          event_id?: string | null;
+          evidence_span?: string | null;
+          id?: string;
+          kind?: string;
+          parse_failed?: boolean;
+          present?: boolean;
+          suppressed_reason?: string | null;
+          suppressed_track_ids?: string[];
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "symptom_detections_event_id_fkey";
+            columns: ["event_id"];
+            isOneToOne: false;
+            referencedRelation: "user_update_events";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      symptom_responses: {
+        Row: {
+          created_at: string;
+          id: string;
+          is_provisional: boolean;
+          kind: string;
+          message: string;
+          resources: NonNullable<Json>;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          is_provisional?: boolean;
+          kind: string;
+          message: string;
+          resources?: NonNullable<Json>;
+          updated_at?: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          is_provisional?: boolean;
+          kind?: string;
+          message?: string;
+          resources?: NonNullable<Json>;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       tag_item_map: {
         Row: {
           created_at: string;

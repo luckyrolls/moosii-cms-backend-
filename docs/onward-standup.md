@@ -186,23 +186,25 @@ Built and pushed 2026-12-06, code first and the two data migrations held at the 
 | **onward/008** sets `classifier_eligible = false` on *When Mood Is Low* and *Facing a Recurrence* | **APPLIED onward 2026-12-06** after Mark reviewed the SQL. `UPDATE 2`; onward's classifier catalogue is now **29 of 31** tracks. Neither track is archived. |
 | `child_id` optional on `POST /classify-update` | **BUILT.** `src/lib/childModel.ts` (pure, the `domainHasAgeAxis` shape): required on moosii — same 400, same message — and **not accepted** on financial/onward. No child ⇒ no milestone fact is resolved, so `p_milestones` is `[]` and `apply_classification`'s NOT NULL `child_milestones.child_id` is never touched. |
 | **onward/007** seeds the three `followup_*` settings | **APPLIED onward 2026-12-06**; additive. |
-| **144** (shared) `symptom_responses` + `symptom_detections` | **DRAFT**, rehearsed clean on all three. Two new tables, RLS on with no policy (backend-only). Three separate goes. |
+| **144** (shared) `symptom_responses` + `symptom_detections` | **APPLIED ON ALL THREE (2026-12-06** — financial Go A, onward Go B, Moosii Go D). Two new tables, RLS on with no policy (backend-only), both created empty. |
 | The symptom layer in code — gate, precedence, audit, fail-closed, domain-aware label | **BUILT.** `src/classify/physicalSymptom.ts` + `responseReadiness.ts` (both pure), `responsePrecedence.ts`, `resolve.ts`, `updateLabelFor`. 32 tests. The gate closes on an UNREADABLE assessment too (`symptom_unreadable`) — no message, but no track through either. The symptom tables are read ONLY when the prompt's schema asks for them, so this is inert on moosii/financial before 144. |
-| **145** (shared) `reset_test_account` also clears `symptom_detections` | **APPROVED by the planning chat 2026-12-06; APPLIED FINANCIAL (Go A); DRAFT on onward and Moosii.** CLASS: REVIEW REQUIRED — it replaces an existing function. Now travels WITH 144, 144 first. md5-guarded on 127's body, which is identical on all three. |
-| **onward/009** seeds the 3 distress rows + the 1 symptom row, all `is_provisional` | **DRAFT**, rehearsed. Mark's copy verbatim; VERIFY compares every stored value to the file's own literals. |
-| **onward/010** seeds the `classify_update` prompt + output_schema | **DRAFT, CLASS: REVIEW REQUIRED.** Rehearsed. Deliberately LAST: its PRE-CHECK is the whole-fence check. |
+| **145** (shared) `reset_test_account` also clears `symptom_detections` | **APPROVED by the planning chat 2026-12-06; APPLIED ON ALL THREE the same day**, 144 first in each go. CLASS: REVIEW REQUIRED — it replaces an existing function; the md5 guard matched 127's body on all three, and every project now reports the table in the reset's `deleted` map. |
+| **onward/009** seeds the 3 distress rows + the 1 symptom row, all `is_provisional` | **APPLIED onward (2026-12-06, Go B).** Mark's copy verbatim; VERIFY compared every stored value to the file's own literals. 3 distress rows + 1 symptom row live. |
+| **onward/010** seeds the `classify_update` prompt + output_schema | **APPLIED onward (2026-12-06, Go C). CLASS: REVIEW REQUIRED.** Its PRE-CHECK — the whole-fence check — passed: copy rows present, `classifier_eligible` present, exactly 2 tracks excluded. `system_message` 10,393 chars, md5 `b8cd3886bba2208f45e49871a1f4bdcd`. |
 
 **The guard is LIVE as of 2026-12-06.** `assembleCatalog()` on onward returns **29 of 31** tracks:
 *When Mood Is Low* and *Facing a Recurrence* are out, *Living with Fear of Recurrence* is in. So
 the hazard the guard was built for — the two held tracks entering the catalogue the moment a prompt
 row appears — is closed BEFORE any prompt row exists.
 
-**Still not a prompt, until onward/010 is applied.** onward has no active `classify_update` row, so
-the route answers **`503 classify_prompt_missing`** (its own code since 2026-12-06 — it used to be
-a 500) and cannot run there at all. 010 is the file that changes
-that, and it is deliberately last — its PRE-CHECK refuses unless the copy rows exist, the
-`classifier_eligible` column exists, and **exactly 2** tracks are excluded. Child health stays OFF,
-enforced by `child_health` being absent from the output_schema.
+**The prompt is now live (onward/010 applied 2026-12-06, Go C), so free-text updates work on
+onward.** Until it was applied the route answered **`503 classify_prompt_missing`** (its own code
+since 2026-12-06 — it used to be a 500) and could not run there at all. 010 was deliberately last:
+its PRE-CHECK refused unless the copy rows existed, the `classifier_eligible` column existed, and
+**exactly 2** tracks were excluded — all three held. Child health stays OFF, enforced by
+`child_health` being absent from the output_schema, and the VERIFY checked that too.
+**onward is the ONLY project where the layer is live:** financial still has no active
+`classify_update` row, and Moosii's does not require `physical_symptom`.
 
 **The first demo target is a CONSOLE DRY RUN** (`persist=false, apply=false`): no writes at all, so
 it is the safe way to read the first real outputs.

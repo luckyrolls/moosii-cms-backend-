@@ -4511,10 +4511,11 @@ Body `{ "depth": "activity" | "full" }`. No default — an omitted or misspelled
 lands PER PROJECT.** `reset_test_account` deletes the classify subtree **by name**, from a literal
 list, so a new audit table has to be added to it. 145 adds a user-keyed `DELETE … WHERE user_id`
 (the table has no `child_id`, so it cannot join the shared loop) and counts it in the report, at
-both depths. **Applied on financial 2026-12-06; onward and Moosii await their goes.** Where it has
-not landed, those rows are removed only by the `user_update_events` ON DELETE CASCADE — which
-reaches every row this backend writes, because the insert is gated on `event_id` — but the count is
-not reported and a row with a NULL `event_id` would survive a full reset.
+both depths. **Applied on all three 2026-12-06**, so every project now reports the
+table in the `deleted` map. (Before 145 landed, those rows were removed only by the
+`user_update_events` ON DELETE CASCADE — which reaches every row this backend writes, because the
+insert is gated on `event_id` — but the count was not reported and a row with a NULL `event_id`
+would have survived a full reset.)
 
 **Never touched at either depth.** `user_facts` where `source = 'seed'` (the demo outcome story),
 `demo_outcome_series` / `demo_outcome_aggregate`, identity and billing tables, the social tables,

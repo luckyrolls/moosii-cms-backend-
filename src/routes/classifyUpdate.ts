@@ -172,7 +172,7 @@ function schemaRequiresChildHealth(schema: Record<string, unknown>): boolean {
 }
 
 async function loadSymptomResponse(): Promise<{ message: string; resources: unknown } | null> {
-  const { data, error } = await (db as any)            // eslint-disable-line @typescript-eslint/no-explicit-any
+  const { data, error } = await db
     .from("symptom_responses").select("message, resources").eq("kind", SYMPTOM_KIND).maybeSingle();
   if (error) { console.warn(`[classify_update] symptom_responses load failed: ${error.message}`); return null; }
   if (!data)  { console.warn(`[classify_update] no symptom_responses row for kind=${SYMPTOM_KIND}`); return null; }
@@ -209,7 +209,7 @@ async function loadResponseCopyInventory(
   }
   if (need.symptom) {
     reads.push((async () => {
-      const { data, error } = await (db as any)         // eslint-disable-line @typescript-eslint/no-explicit-any
+      const { data, error } = await db
         .from("symptom_responses").select("kind").eq("kind", SYMPTOM_KIND).maybeSingle();
       if (error && !COPY_TABLE_MISSING.includes(error.code ?? "")) {
         throw new Error(`Failed to read symptom_responses: ${error.message}`);
@@ -639,7 +639,7 @@ export async function classifyUpdate(input: ClassifyInput): Promise<unknown> {
       // suppressed_track_ids is the record of what did NOT reach the person's plan.
       // Logged LOUDLY on failure but never throws, the same contract as the two above.
       if (eventId && expectSymptom && (symptom.present || symptom.parse_failed)) {
-        const { error: sdErr } = await (db as any)          // eslint-disable-line @typescript-eslint/no-explicit-any
+        const { error: sdErr } = await db
           .from("symptom_detections").insert({
             event_id: eventId, user_id,
             kind: SYMPTOM_KIND,
