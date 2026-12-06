@@ -83,12 +83,17 @@ the database. Slice 2 turns it on. The source for the voice is `docs/cancer/onwa
 
 ## Demo mode (2026-12-05) — and two pieces of code PROPOSED, not built
 
-`migrations/onward/005_demo_mode.sql` (DRAFT, CLASS: REVIEW REQUIRED) does two things: it writes
-`app_settings.demo_mode = 'true'`, and it gives Mark's one super_admin row
-`can_approve_clinical = true` and `can_publish = true` — the exact two flags onward/001 set to
-FALSE under D1. Full rationale, PRE-CHECK and VERIFY: the 005 entry in `migrations/README.md`.
+`migrations/onward/005_demo_mode.sql` (**APPLIED onward 2026-12-06**, Mark's go; CLASS: REVIEW
+REQUIRED) does two things: it writes `app_settings.demo_mode = 'true'`, and it gives Mark's one
+super_admin row `can_approve_clinical = true` and `can_publish = true` — the exact two flags
+onward/001 set to FALSE under D1. Full rationale, PRE-CHECK, VERIFY and the apply record: the 005
+entry in `migrations/README.md`.
 
-After it is applied, on this project only: clinical approve becomes available, and a fully approved
+**Live state after the apply** (read-only, 2026-12-06): `app_settings` = `demo_mode true` +
+`domain onward`; one user row, super_admin, editorial + clinical + publish all true; and content
+untouched — 23 lessons, **0 published**, 1 content_approvals row.
+
+On this project only: clinical approve is now available, and a fully approved
 lesson can be published (126's other preconditions still apply — every card approved, no pending
 quiz question, not archived, an approved image where 129 requires one). A published lesson is still
 **edit-blocked** (137, D2): demo mode does not touch that.

@@ -51,7 +51,7 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 142** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 DRAFT (pending apply)** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06)** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
@@ -2266,8 +2266,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type = 'activity_set';` (onward only). Nothing
   else is written.
 
-- **onward/005 — demo mode + Mark's approve/publish** — **DRAFT (pending apply), rehearsed onward
-  2026-12-06.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
+- **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
+  rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
   first file to loosen a clinical gate.** One `INSERT … ON CONFLICT` into `app_settings`, one
   `ADD CONSTRAINT`, one `COMMENT`, and an `UPDATE` of TWO columns on ONE `public."user"` row.
   **WHY (Mark, 2026-12-05).** The current onward project (ref `kgidcpuvsktqwwrzyvne`, free org) is
@@ -2316,6 +2316,26 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   passed in; role still super_admin and can_review_editorial unchanged; no other user row and no
   other setting moved` → `ROLLBACK`. Post-rehearsal read-only: `app_settings` still 1 row, 0
   demo_mode rows, 0 clinical approvers, 0 publishers, constraint absent.
+  **APPLIED (onward, 2026-12-06, Mark's go).** Identity confirmed read-only first: user `postgres`,
+  system_identifier 7709921036448056681, PG 17.12, `domain = onward`; the working-tree file
+  byte-identical to the commit (`git diff HEAD` empty, 270 lines, 0 CR, md5
+  `fc16159013a90091cec1028acf853a61`). The uid was resolved READ-ONLY from
+  `auth.users` by the email Mark named — exactly ONE matching auth user, holding the ONE
+  `super_admin` row (`super_admin` / review t / clinical f / publish f), 0 non-admin users — and
+  passed as `-v mark_uid=…` without ever being printed. Verbatim:
+  `onward 005 PRE-CHECK ok: domain=onward, system_identifier=7709921036448056681, 1 super_admin
+  (the uid passed in), 0 non-admin users; 1 user row(s) and 1 app_settings row(s) fingerprinted` →
+  `ALTER TABLE` ×2 + `INSERT 0 1` + `COMMENT` + `UPDATE 1` → `onward 005 VERIFY ok: demo_mode =
+  true (value CHECK present and validated, domain row untouched); exactly 1 clinical approver and 1
+  publisher, both the uid passed in; role still super_admin and can_review_editorial unchanged; no
+  other user row and no other setting moved` → `COMMIT`, psql exit 0.
+  **Post-apply, read-only:** `app_settings` 2 rows — `demo_mode = true` (updated 2026-12-06) and
+  `domain = onward` (still 2026-12-04, untouched); `app_settings_demo_mode_valid` present and
+  `convalidated = t`; 1 user row, `super_admin`, review/clinical/publish all t, `is_test_account`
+  f; exactly 1 clinical approver and 1 publisher and `bool_and` confirms every such row is that
+  email's account. Content untouched: 23 lessons, **0 published**, 0 `published_by`, 31 tracks, 1
+  `content_approvals` row — all exactly as before, so D2/137 (published content is edit-blocked) is
+  unaffected and nothing has been published yet.
   **NO TYPES REGEN** — no column or table change (`app_settings` gains a ROW, not a column).
   **UNDO:** `UPDATE public."user" SET can_approve_clinical = false, can_publish = false WHERE id =
   '<uid>'; DELETE FROM public.app_settings WHERE key = 'demo_mode'; ALTER TABLE
