@@ -58,11 +58,11 @@ Its high-water starts at Moosii's at the moment of the dump and is tracked per p
 on: **onward 143** (141 inherited through the post-137 dump — 138/139/140 are Moosii-only — and
 142 and 143 applied directly), plus the
 onward track: **000a + 000 + 001 + 002 + 003 ALL APPLIED (2026-12-04) + 004 APPLIED
-(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06) + 009 APPLIED (2026-12-06, Go B) + 010 APPLIED (2026-12-06, Go C)** — 004 is the `activity_set` prompt row, so onward can
+(2026-12-05) + 005 APPLIED (2026-12-06) + 006 APPLIED (2026-12-06) + 007 APPLIED (2026-12-06) + 008 APPLIED (2026-12-06) + 009 APPLIED (2026-12-06, Go B) + 010 APPLIED (2026-12-06, Go C) + 011 APPLIED (2026-12-09)** — 004 is the `activity_set` prompt row, so onward can
 generate on an activity track; **005 marks this project as a DEMO database** (Mark, 2026-12-05) and
 is the one file that loosens D1, so it is CLASS: REVIEW REQUIRED. ⚠ **This onward project is
 demo-only and will be WIPED, never promoted.** The real pilot database is created fresh later in
-the PAID org and rebuilt from **000a + 000 + 001 only** — 002–010 are demo artefacts, and 005 in
+the PAID org and rebuilt from **000a + 000 + 001 only** — 002–011 are demo artefacts, and 005 in
 particular must never run on it (its PRE-CHECK pins `system_identifier = 7709921036448056681` for
 exactly that reason). The project is
 bootstrapped, Mark has his CMS profile, slice 1 is DONE including the smoke test
@@ -2880,6 +2880,21 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   inert on onward, and onward alone: financial still has no active `classify_update` prompt, and
   Moosii's does not require `physical_symptom`.
   **UNDO:** `DELETE FROM public.prompts WHERE prompt_type='classify_update';` (onward only).
+- **onward/011 — bring ONE demo follow-up forward to 08:00 Eastern on 2026-12-10** — **APPLIED onward
+  (2026-12-09).** CLASS: REVIEW REQUIRED (updates one existing row). Demo data only: the committed
+  follow-up for "Call a friend you have not spoken too in a long time" (`followup_after_days` 1) was
+  due 2026-12-11 01:43:29 UTC, 24 h after Mark's "I'll do it" — too late for the demo morning, and
+  no route moves a due date earlier. `due_at` → `2026-12-10 13:00:00+00`; nothing else on the row or
+  any other row. PRE-CHECK pins onward's `system_identifier` and `demo_mode = 'true'`, and the row's
+  exact state (committed, asks 0, original or target `due_at`). Mark asked for it in chat
+  (2026-12-09: "Make it 8 am tomorrow"). Rehearsed on onward inside a rolled-back transaction, committed
+  (7f5b107), confirmed clean against HEAD, then applied: `onward 011 PRE-CHECK ok: system_identifier
+  7709921036448056681, domain onward, demo_mode true, row committed/0, due_at 2026-12-11
+  01:43:29.257426+00` → `UPDATE 1` → `onward 011 VERIFY ok: due_at 2026-12-10 13:00:00+00 (08:00
+  EST), committed, asks 0, committed_at unchanged` → COMMIT. Like 002–010 it must never run on the
+  pilot database. **NO TYPES REGEN.**
+  **UNDO:** `UPDATE public.user_activity_followups SET due_at = '2026-12-11 01:43:29.257426+00' WHERE
+  id = '7ca965ce-d1e7-4215-b65a-8ed296179e4e' AND status = 'committed';`
 
 Prompt track:
 - **0005** — seed the questionnaire-generation prompt row; cutover of `generate_questionnaire`
