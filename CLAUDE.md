@@ -5,9 +5,10 @@ The content-generation backend for Moosii's CMS (phase 2). Moosii is a parenting
 education mobile app; this backend powers the internal admin tool that creates and
 approves the content the app delivers, plus a few app-facing routes (MLP recompute,
 update classification) and, on the financial deployment, a partner facts intake.
-One codebase serves THREE deployments — `moosii`, `financial` and `onward` (life after cancer;
-authoring-only, generation off, from 2026-12-02) — each with its own Render service and its own
-Supabase project (see invariant 4). Onward's stand-up: `docs/onward-standup.md`.
+One codebase serves THREE deployments — `moosii`, `financial` and `onward` (life after cancer,
+from 2026-12-02; a DEMO database — generation and free-text classification are both LIVE there,
+and `demo_mode` is what permits approve/publish at all) — each with its own Render service and its
+own Supabase project (see invariant 4). Onward's stand-up: `docs/onward-standup.md`.
 
 It is an INTERNAL ADMIN TOOL: ~3 trusted users, desktop, not a public product.
 Priorities, in order: fast to build, easy to maintain, easy to debug. Scale,
@@ -42,8 +43,8 @@ fixed: one line of rule, one line of file/line evidence.
    → `migrations/061_lessons_track_name_unique.sql` (partial unique index = the conflict target); `migrations/062_create_lessons_insert_or_select.sql`; readers use `src/lib/lessonCreateResult.ts`.
 10. **`lessons.with_quiz` is DERIVED and READ-ONLY — never set it** (a BEFORE trigger overwrites any value you supply). It means "an approved question exists on the segment the APP reads" — first `seg_status='complete'` segment by `segment_order` NULLS LAST, then `quiz_questions` by `segment_id` only (never `lesson_id`), mirroring moosii-rn `useLesson.ts`/`useQuiz.ts`. To give a lesson a quiz, APPROVE A QUESTION.
     → `migrations/063_with_quiz_derived.sql` (`lesson_with_quiz_derive(uuid)` is the single definition; triggers on `quiz_questions`, `segments` AND `lessons`).
-11. **Safety distress is NEVER downgraded, and outranks everything.** Response order: safety > health emergency > same_day > overwhelm/strain > routine > ack; any distress tier or a same_day/emergency band replaces the ack. Child-symptom narrowing happens at TWO layers — the prompt (rule 6: parent state, not child symptoms) and code — and may only lower strain/overwhelm. The model extracts findings; CODE picks the band from the child's age and the rules. Every clinical threshold and copy row is `is_provisional` pending the clinical owner.
-    → `src/classify/distressNarrowing.ts:6`; `src/classify/responsePrecedence.ts:5`; `migrations/083_classify_prompt_child_health.sql` (rule 6); migrations 080–082; `docs/provisional-clinical-decisions.md` (D1–D13, H-D1..H-D9).
+11. **Safety distress is NEVER downgraded, and outranks everything.** Response order: safety > health emergency > self-reported SYMPTOM > same_day > overwhelm/strain > routine > ack; any distress tier, a same_day/emergency band or a reported symptom replaces the ack. Child-symptom narrowing happens at TWO layers — the prompt (rule 6: parent state, not child symptoms) and code — and may only lower strain/overwhelm. The model extracts findings; CODE picks the band from the child's age and the rules. A reported symptom ALSO drops every proposed enrichment for that update — and the GATE closes on an unreadable assessment too (`symptom_unreadable`) while the MESSAGE does not: message and gate fail in opposite directions, deliberately. Every clinical threshold and copy row is `is_provisional` pending the clinical owner.
+    → `src/classify/distressNarrowing.ts:6`; `src/classify/responsePrecedence.ts:5,29` (RANK); `src/classify/physicalSymptom.ts:108` (`applySymptomGate` takes the whole result, never a boolean); `migrations/083_classify_prompt_child_health.sql` (rule 6); migrations 080–082, 144; `docs/provisional-clinical-decisions.md` (D1–D13, H-D1..H-D9).
 12. **Facts are banded tokens, never amounts, and history is append-only.** A `user_facts` value must be authored vocabulary (FK to `fact_values`, RESTRICT on update AND delete so history cannot be rewritten) and pass the no-numeric CHECK; current value is DERIVED latest-wins. Retire a value by adding a new one.
     → `migrations/070_user_facts.sql:65-72`; `migrations/071_user_facts_latest.sql` (latest-wins view); `docs/api-contract.md` §8.
 
@@ -72,7 +73,7 @@ is code the developer owns and can read, version, and debug. This is non-negotia
 - **Which key reaches which service** (the active local env file): `INTERNAL_API_KEY` is the LOCAL dev server's
   `/jobs` key (neither Render service accepts it — checked 2026-09-28); `FINANCIAL_INTERNAL_API_KEY` →
   financial service `/jobs` (moosii-financial-backend.onrender.com); there is no local key for the Moosii
-  service's `/jobs`; `MOOSII_DB_URL` / `FINANCIAL_DB_URL` / `ONWARD_DB_URL` (once the project exists)
+  service's `/jobs`; `MOOSII_DB_URL` / `FINANCIAL_DB_URL` / `ONWARD_DB_URL`
   → each project's Postgres.
 - **Verify against live Moosii without writing data**: dry runs (`persist=false, apply=false` on
   `/classify-update`), and SQL wrapped in `BEGIN TRANSACTION READ ONLY; … ROLLBACK;`. Do not
@@ -98,12 +99,14 @@ is code the developer owns and can read, version, and debug. This is non-negotia
   **smaller batches**. Moosii's service is in daily use and has never been observed cold; its tier
   is not established here.
 - Supabase: Postgres (data) + Storage (image files). Three projects: **Moosii** (live catalog,
-  PG 15), **financial** (PG 17, built from a Moosii schema dump) and **onward** (planned: a
-  post-137 Moosii schema dump + `migrations/onward/000`–`001`). Financial's content, prompt
-  rows and admin/demo users come only from FINANCIAL ONLY migrations (084–089 onward); a schema
-  dump never carries them, and it has no source documents yet. Onward deliberately has NO prompt
-  rows (generation off until slice 2). The backend uses the SERVICE-ROLE
-  key and intentionally bypasses RLS.
+  PG 15), **financial** (PG 17, built from a Moosii schema dump) and **onward** (PG 17, BUILT
+  2026-12-02 from a post-137 Moosii schema dump, then bootstrapped by its OWN migration track
+  `migrations/onward/`). Financial's content, prompt rows and admin/demo users come only from
+  FINANCIAL ONLY migrations (084–089 onward); a schema dump never carries them, and it has no
+  source documents yet. **A schema dump carries objects, not rows, so EVERY row a project needs
+  comes from a project-scoped migration** — that is why onward has its own track at all, and why
+  onward DOES now hold prompt rows (`migrations/README.md` is the only reliable list of what each
+  project has). The backend uses the SERVICE-ROLE key and intentionally bypasses RLS.
 - Build: `npm install && npm run build`; start: `npm start`; tests: `npm test` (new test files
   must be added to the `test` script in `package.json`). Render injects PORT.
 - Auto-deploys on push to `master` (the repo's only/default branch).
@@ -159,10 +162,16 @@ domain folder.
 LLM access is a GENERAL primitive: `getLLMClient(provider)` where provider is
 'gemini' | 'openai' | 'anthropic' — NOT a single getConfiguredLLM(), because a
 cross-model pipeline needs MULTIPLE providers simultaneously.
-- DB-composed callers derive the provider FROM the row's model (`providerForModel`), never
-  choose them independently. **Known exception:** segment content (`callAndParseCards`) and quiz
-  still hardcode `getLLMClient("openai")`. This is latent while those rows are `gpt-*`; don't
-  point a segment or quiz row at another provider until it's fixed (backlog P2).
+- DB-composed callers are MEANT to derive the provider FROM the row's model (`providerForModel`),
+  never choosing them independently — but **only `reviewLesson` actually does.** The exceptions are
+  the rule in practice, so check before repointing ANY row: **four handlers hardcode
+  `getLLMClient("openai")` while still passing the row's `model`** — segment content
+  (`callAndParseCards`), quiz, lesson generation and coverage audit — and **classify picks its
+  provider from the `CLASSIFY_WRITER` env var (default `openai`), not from the row at all**, so a
+  NULL `model` there means the OpenAI client's own default (`gpt-4o`), not a DB-declared model.
+  All of it is latent while those rows are `gpt-*` or NULL; **don't point any of those rows at
+  another provider until it's fixed** (backlog P2) — a `gemini-*` string would reach the OpenAI
+  client, which is the exact bug `providerForModel` was written to end.
 - Interface shape: generate(instructions, input) -> { text, raw, model, version }.
 - `ImageGenerator` stays a SEPARATE interface (prompt -> image bytes).
 Gemini (text) and OpenAI are implemented; **Anthropic throws "not yet implemented"**
@@ -193,9 +202,13 @@ which instruction version produced it — full provenance, so regressions are di
 - Facts (069–076): `fact_keys`/`fact_values` vocabulary, append-only `user_facts`
   (FK auth.users ON DELETE CASCADE, 076), `user_facts_latest` view, `fact_track_rules`.
 - Classify: `user_update_events` (+ `health_band`), `distress_detections` (+ `downgraded_from`),
-  `health_detections` — audits, backend-only; reference tables `health_red_flags`,
-  `health_urgency_rules`, `health_responses` (080–082). Classify writes nothing when
-  `persist=false`.
+  `health_detections`, `symptom_detections` (+ `suppressed_reason`, `suppressed_track_ids`, 144) —
+  audits, backend-only; reference tables `health_red_flags`, `health_urgency_rules`,
+  `health_responses` (080–082) and `symptom_responses` (144). Classify writes nothing when
+  `persist=false` — in a dry run there is no event row, so no audit row of ANY kind, not a row
+  marked "preview". A reference/audit pair is read and written ONLY when the active prompt's
+  `output_schema` requires its field, which is what keeps a layer inert on a project that has the
+  tables but has not turned the layer on.
 - Per-column rationale (image_path, tone_id, scene, repeat_after_days, image storage
   trigger): `docs/architecture-notes.md`.
 
@@ -224,8 +237,9 @@ API, not direct Supabase writes. Sanctioned CMS-direct write paths are listed in
 - DELIVERED: image management (v1); lesson generation (`generate_lessons`, nine-field stub
   contract, DB-composed); segment content + quiz (v2); lesson review; MLP recompute
   (`rebuild_mlp`, app-facing `POST /mlp/recompute`); questionnaires/check-ins;
-  `/classify-update` (updates, distress, child health — PROVISIONAL); facts intake
-  (`POST /facts`, financial only). Canonical detail: `docs/api-contract.md`.
+  `/classify-update` (updates, distress, child health, self-reported physical symptom — all
+  PROVISIONAL); facts intake (`POST /facts`, financial only). Canonical detail:
+  `docs/api-contract.md`.
 - NOT built: lesson/segment-level images; the generate→critique→revise pipeline and a
   `content_drafts` bundle table; the Anthropic client; the email digest
   (`POST /cron/email-digest`). Digest decisions (2026-09-12, `FINDINGS-financial.md` §F.3): email
@@ -319,7 +333,7 @@ Every AI API call is logged to `ai_generation_log` (migration 005) via `logAiCal
 ## Migrations
 - **Apply gate.** A migration file is committed as **DRAFT (pending apply)**. Claude applies it
   with `psql` (`FINANCIAL_DB_URL` / `ONWARD_DB_URL` / `MOOSII_DB_URL`) **only after Mark's go for
-  that batch**, in the order **FINANCIAL → ONWARD → MOOSII** (onward once it exists): confirm the
+  that batch**, in the order **FINANCIAL → ONWARD → MOOSII**: confirm the
   project identity, then pre-check, migration, verification per file, stop on any failure — then a
   report; each later project only after its own go, same steps, same report. Each project's apply is recorded in its reconciliation entry + high-water, in its own
   commit. If Mark applies by hand in the SQL editor, the entry flips only on his confirmation.
