@@ -4517,10 +4517,9 @@ table in the `deleted` map. (Before 145 landed, those rows were removed only by 
 insert is gated on `event_id` — but the count was not reported and a row with a NULL `event_id`
 would have survived a full reset.)
 
-**`user_activity_events` (migration 146) joins the `deleted` map at BOTH depths — DRAFT, not yet
-applied anywhere.** It is a plain user-keyed entry in the function's `v_activity` array, and step 2
+**`user_activity_events` (migration 146) joins the `deleted` map at BOTH depths — APPLIED on all
+three 2026-12-11.** It is a plain user-keyed entry in the function's `v_activity` array, and step 2
 of the reset runs that array at `activity` depth AND at `full` depth, so one entry covers both.
-Until 146 is applied the table does not exist and the key is simply absent from the map.
 
 **Never touched at either depth.** `user_facts` where `source = 'seed'` (the demo outcome story),
 `demo_outcome_series` / `demo_outcome_aggregate`, identity and billing tables, the social tables,
@@ -4729,10 +4728,11 @@ be turned on, and 128's PRE-CHECK refuses rather than rewriting 69 track rows fi
 
 ## 14. App-activity log — APPLIED (migration 146; all three domains)
 
-An append-only log of app opens and screen opens, written by the app **directly on Supabase** —
-there is no backend route for it, and **nothing reads it yet**: no endpoint, no view, no report, no
-MLP input. It exists so the product can answer "when was this person last here", which nothing in
-the schema could answer before (`docs/FINDINGS-activity-log.md`).
+An append-only log of app opens and screen opens, **written** by the app **directly on Supabase** —
+there is no backend write route for it. It exists so the product can answer "when was this person
+last here", which nothing in the schema could answer before (`docs/FINDINGS-activity-log.md`).
+
+**It has exactly ONE reader: §14a below.** No view, no report, and it is **not an MLP input**.
 
 **Migration 146 is APPLIED ON ALL THREE (2026-12-11).** It was REVIEW REQUIRED (it grants
 `EXECUTE` to `authenticated` on a new `SECURITY DEFINER` function and it replaces
@@ -4779,3 +4779,98 @@ wrote. The table comment says so.
 
 **Reset.** `user_activity_events` is cleared at BOTH reset depths — see §12.
 
+
+### 14a. `GET /users/:user_id/activity` — the CMS Activity panel — DELIVERED (2026-12-11)
+
+The **only** reader of `user_activity_events`. One member's activity timeline for the User
+Inspector's Activity panel: **READ-ONLY**, no migration of its own, and nothing it returns feeds
+anything else.
+
+```
+GET /users/:user_id/activity?limit=<int, default 100, max 500>
+Authorization: Bearer <admin Supabase JWT>
+```
+
+**Auth: the §3a gate.** `/users` is mounted with `jwtAuthMiddleware`, so an admin or super_admin
+role gets in (`src/index.ts`); the route re-checks the role for a clean fail-closed 403 but that is
+defence in depth, not the gate. No capability is required — this reads, it does not sign or ship.
+
+```jsonc
+200 {
+  "user_id": "…",
+  "last_active_at": "2026-12-11T09:14:22.117+00:00",   // max(occurred_at) over ALL the user's events, or null
+  "active_days_30": 4,                             // distinct UTC calendar days with any event in the last 30 days
+  "total_events": 137,                             // ALL the user's rows, not the page
+  "truncated": true,                               // total_events > events.length
+  "events": [                                      // newest first, at most `limit`
+    {
+      "id": "…",
+      "event_type": "app_open",                    // app_open | lesson_open | questionnaire_open
+      "occurred_at": "2026-12-11T09:14:22.117+00:00",
+      "platform": "ios",                           // ios | android | web, or null
+      "app_version": "1.4.2",                      // or null
+      "item": null,                                // app_open carries no item
+      "completed_at": null,
+      "completed_before": false
+    },
+    {
+      "id": "…",
+      "event_type": "lesson_open",
+      "occurred_at": "2026-12-10T20:02:10.004+00:00",
+      "platform": "ios",
+      "app_version": "1.4.2",
+      "item": { "type": "lesson", "id": "…", "name": "Safe Sleep Setup", "kind": "lesson" },
+      "completed_at": "2026-12-10T20:09:51.300+00:00",
+      "completed_before": false
+    }
+  ]
+}
+```
+
+| field | meaning |
+|---|---|
+| `last_active_at` | `max(occurred_at)` over **all** the user's events, `null` for a user with none. It is NOT recomputed by a second query: the page is newest-first, so its first row **is** that maximum whatever `limit` is. |
+| **`active_days_30`** | distinct **UTC** calendar days with at least one event in the last 30 days — `occurred_at >= now() - 30 days`, inclusive at that edge. UTC, not the viewer's zone and not the member's: two opens half an hour apart either side of UTC midnight are **two** active days. At most 30. Counted over the window, never over the page, so `limit` cannot change it. |
+| `total_events` | an exact count over all the user's rows. |
+| `truncated` | `total_events > events.length`. There is no cursor and no second page: raise `limit` (to 500) to see more. |
+| `item` | `null` for `app_open`. Otherwise the opened item, with `name` from `lessons.lesson_name` / `questionnaire.questionnaire_name` and `kind` from `lessons.kind` / `questionnaire.kind`. `name` and `kind` are nullable only defensively — both FKs are `ON DELETE CASCADE`, so the item cannot be missing while its event survives. |
+| **`completed_at`** | the **earliest** `completed_items.created_at` for this user + item **at or after** this open, else `null`. So a re-read shows the completion that followed *it*, not one that preceded it. A completion at the same instant as the open counts as at-or-after. |
+| **`completed_before`** | a completion for this user + item exists **strictly before** this open — i.e. this open is a re-read, or a repeat of a recurring check-in. |
+| `event_type` | passed through verbatim from the row. Migration 146's CHECK is the authority, so a fourth type added there later reaches the CMS unchanged rather than being dropped. |
+
+**The completion key is `(item_type, item_id)`** — the same key `src/mlp/questionnaireStatus.ts` and
+`src/jobs/handlers/rebuildMlp.ts` already match on, **not** `completed_items.lesson_id` /
+`questionnaire_id` (Mark, 2026-12-11). Both columns agree with `item_id` on every live row today
+(checked read-only on all three, 2026-12-11); one key for every reader is what keeps them agreeing.
+A `lesson` completion whose `item_id` happens to equal a questionnaire's id therefore never
+annotates a `questionnaire_open`, and vice versa.
+
+For `app_open`: `item` is `null`, `completed_at` is `null`, `completed_before` is `false`. Always —
+there is no item to complete.
+
+**Timestamps are passed through exactly as the database returns them** — UTC with a `+00:00`
+offset, microsecond precision, NOT a trailing `Z`. Parse them, do not string-compare them.
+
+**Order.** `occurred_at` descending, then `id` descending as the tie-break, so a page is stable when
+two events share a timestamp (146 writes no lock and two simultaneous `app_open`s may both land).
+
+| status | when |
+|---|---|
+| 400 `bad_request` | `limit` is not an integer in 1..500. Nothing is coerced: `0`, `501`, `12.0`, `1e2`, `100abc` and an empty string are all refused. Checked AFTER the role gate, so a non-admin probing with a bad limit still learns only that they are forbidden. |
+| 401 `unauthorized` | no / malformed / invalid bearer token (the mount's gate). |
+| 403 `forbidden` | not an admin role. |
+| 404 `not_found` | **no such user.** The check is `auth.users` via the admin API — NOT `public."user"`, which does not cover an app parent with no profile row. A malformed `user_id` is this 404 too, decided before any query. **A user who exists with no events is a 200 with an empty `events` list and `last_active_at: null`, never a 404.** |
+| 500 `user_activity_failed` | any query failure, **including a failed `auth.users` lookup** — an outage is a 500, never a quiet 404 claiming the member does not exist. |
+
+**One caveat, stated rather than hidden.** `active_days_30` scans at most **5,000** rows in the
+window (`ACTIVE_DAYS_SCAN_MAX`). The answer saturates at 30 and the 30-minute `app_open` rule caps
+app opens at ~1,440 per 30 days, so no real member can reach it; if one ever did, the count could
+only **under**-report.
+
+**Isolation is part of the contract.** `src/users/activity.ts` and `src/users/activityDb.ts` are the
+only readers of `user_activity_events`, and they must never be imported by, or feed, the classifier
+(`src/classify/*`), distress or symptom detection, or any MLP input (`src/mlp/*`,
+`src/jobs/handlers/rebuildMlp.ts`). The table records that a screen was opened, never anything a
+person wrote — migration 146's table comment says the same, and there is no free-text column to
+read in the first place. The backend reads it with its own service-role credentials; the table stays
+RLS-on with no policy and **no new grant was added**.

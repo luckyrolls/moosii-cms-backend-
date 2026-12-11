@@ -3,6 +3,9 @@ import { supabase } from "../supabase";
 import { apiError } from "../lib/errors";
 import { enqueueRebuildUserIfIdle } from "../jobs/runner";
 import { describeRebuild } from "../jobs/rebuildTrigger";
+import { isAdminRole } from "../middleware/jwtAuth";
+import { assembleActivity, parseActivityLimit } from "../users/activity";
+import { activityDbDeps } from "../users/activityDb";
 import {
   interpretResetResult,
   interpretSetFlagResult,
@@ -202,6 +205,46 @@ router.post("/:id/reset", async (req: Request, res: Response): Promise<void> => 
     rows_deleted: totalDeleted(result.deleted),
     ...describeRebuild(rebuild),
   });
+});
+
+// GET /users/:user_id/activity?limit=<int, default 100, max 500> -- ADMIN (the CMS User Inspector's
+// Activity panel). READ-ONLY: one user's app-activity timeline from user_activity_events
+// (migration 146), newest first, each opened item annotated with its completion. Contract 14a.
+//
+// The admin gate is the one on 3a (GET /mlp/:user_id/questionnaire-status): this router is mounted
+// WITH jwtAuthMiddleware (src/index.ts), so 401 and the admin-role 403 are already settled before
+// a request arrives here. The role check below is defence in depth and fail-closed, the same
+// courtesy the test-account routes above pay -- it is not the gate.
+//
+// NOTHING ELSE READS user_activity_events. This endpoint must never feed the classifier, distress
+// or symptom detection, or any MLP input: the table records that a screen was opened, never
+// anything a person wrote (146's table comment). See src/users/activity.ts.
+router.get("/:user_id/activity", async (req: Request, res: Response): Promise<void> => {
+  const userId = req.params.user_id;
+
+  if (!isAdminRole(req.user?.role)) {
+    apiError(res, 403, "forbidden", "Requires admin role");
+    return;
+  }
+
+  const limit = parseActivityLimit(req.query.limit === undefined ? undefined : String(req.query.limit));
+  if (!limit.ok) {
+    apiError(res, 400, "bad_request", limit.message);
+    return;
+  }
+
+  try {
+    const activity = await assembleActivity(userId, limit.limit, activityDbDeps);
+    // An existing user with no events is a 200 with an empty list -- only an unknown user is a 404.
+    if (!activity) {
+      apiError(res, 404, "not_found", "user not found");
+      return;
+    }
+    res.json(activity);
+  } catch (e) {
+    console.error(`[user_activity] failed for ${userId}: ${e instanceof Error ? e.message : String(e)}`);
+    apiError(res, 500, "user_activity_failed", e instanceof Error ? e.message : String(e));
+  }
 });
 
 export default router;
