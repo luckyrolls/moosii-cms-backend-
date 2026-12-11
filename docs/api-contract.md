@@ -4517,6 +4517,11 @@ table in the `deleted` map. (Before 145 landed, those rows were removed only by 
 insert is gated on `event_id` — but the count was not reported and a row with a NULL `event_id`
 would have survived a full reset.)
 
+**`user_activity_events` (migration 146) joins the `deleted` map at BOTH depths — DRAFT, not yet
+applied anywhere.** It is a plain user-keyed entry in the function's `v_activity` array, and step 2
+of the reset runs that array at `activity` depth AND at `full` depth, so one entry covers both.
+Until 146 is applied the table does not exist and the key is simply absent from the map.
+
 **Never touched at either depth.** `user_facts` where `source = 'seed'` (the demo outcome story),
 `demo_outcome_series` / `demo_outcome_aggregate`, identity and billing tables, the social tables,
 and this column denylist on `"user"`: `id`, `email`, `role`, `can_review_editorial`,
@@ -4718,3 +4723,56 @@ On Moosii the backfill also resolves the one pre-existing cross-group link (Mark
 `Baby Is Crawling` is the target of a response on a questionnaire hosted in `mem`, so it **joins
 `mem` and is unarchived** — one `unarchive` audit row. Without that the same-group rule could not
 be turned on, and 128's PRE-CHECK refuses rather than rewriting 69 track rows first.
+
+
+---
+
+## 14. App-activity log — BUILT, NOT APPLIED (migration 146; all three domains)
+
+An append-only log of app opens and screen opens, written by the app **directly on Supabase** —
+there is no backend route for it, and **nothing reads it yet**: no endpoint, no view, no report, no
+MLP input. It exists so the product can answer "when was this person last here", which nothing in
+the schema could answer before (`docs/FINDINGS-activity-log.md`).
+
+⚠ **Migration 146 is DRAFT and REVIEW REQUIRED** (it grants `EXECUTE` to `authenticated` on a new
+`SECURITY DEFINER` function and it replaces `reset_test_account`). The table and function are
+IDENTICAL on moosii, financial and onward — no per-domain branch.
+
+### `log_activity_event(...)` — app-facing database call, not an HTTP route
+
+```
+supabase.rpc('log_activity_event', {
+  p_event_type: 'app_open' | 'lesson_open' | 'questionnaire_open',   -- required
+  p_lesson_id: uuid,          -- lesson_open only
+  p_questionnaire_id: uuid,   -- questionnaire_open only
+  p_platform: 'ios' | 'android' | 'web',   -- optional
+  p_app_version: string,                   -- optional, ^[0-9A-Za-z.+-]{1,32}$
+})
+```
+
+**Returns `boolean` — `true` when a row was written, `false` when the call was deliberately
+suppressed.** The only suppression is the app-open rule below.
+
+| property | behaviour |
+|---|---|
+| caller | **`auth.uid()`, always.** There is no user-id parameter, so a client cannot log for anyone else. A call with no signed-in user raises `activity_log:no_user` (`28000`). |
+| timestamp | **server `now()`, always.** There is no timestamp parameter, so a client cannot backdate an event. |
+| **the 30-minute rule** | for `app_open` ONLY: if the caller already has an `app_open` in the last 30 minutes, **nothing is written and the call returns `false`**. It is not an error. `lesson_open` and `questionnaire_open` are NOT rate-limited. Two simultaneous calls may both write — accepted deliberately (Mark, 2026-12-11); there is no lock and no unique index, so a cold start never blocks here. |
+| item/event pairing | enforced by a CHECK: `app_open` carries neither id, `lesson_open` carries only `lesson_id`, `questionnaire_open` carries only `questionnaire_id`. An id passed for the wrong event type is dropped by the function and then refused by the CHECK (`23514`). |
+| unknown ids | `lesson_id` / `questionnaire_id` are FKs, so an id that does not exist is `23503`. |
+| bad values | an unknown `p_event_type` raises `activity_log:bad_event_type` (`22023`); a bad `p_platform` or `p_app_version` is `23514`. |
+| EXECUTE | `authenticated` only — revoked from `PUBLIC` and `anon`, and **not granted to `service_role`** (the backend does not call it). |
+
+**It is a `SECURITY DEFINER` function because the table is not client-accessible at all:**
+`user_activity_events` has RLS **on with no policy**, and `anon` and `authenticated` hold no table
+privilege. This is the same posture as `distress_detections` / `symptom_detections`, and the same
+"written only by a function" pattern as `user_activity_followups` (113) — the one difference being
+that 113's writers are `service_role` (the backend calls them) while this one is `authenticated`
+(the app calls it). The app therefore cannot read back what it logged.
+
+**There is no free-text column, by construction, and this table must never feed distress or symptom
+detection or any clinical inference** — it records that a screen was opened, never anything a person
+wrote. The table comment says so.
+
+**Reset.** `user_activity_events` is cleared at BOTH reset depths — see §12.
+

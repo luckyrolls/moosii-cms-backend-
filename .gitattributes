@@ -34,3 +34,4 @@ migrations/144_symptom_responses_detections.sql text eol=lf
 migrations/onward/009_response_copy.sql text eol=lf
 migrations/onward/010_classify_update_prompt.sql text eol=lf
 migrations/145_reset_test_account_symptoms.sql text eol=lf
+migrations/146_user_activity_events.sql text eol=lf

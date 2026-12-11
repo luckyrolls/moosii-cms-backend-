@@ -38,6 +38,9 @@ Moosii), so the three projects are level again at **143**.
 **145 was REVIEWED AND APPROVED by the planning chat (2026-12-06)** and travelled WITH 144 — it
 replaces `reset_test_account`, so it is still a function replacement and its md5 guard (one known
 prior body, identical on all three) is what made that safe.
+**146 is DRAFT on all three and REVIEW REQUIRED** (it grants `EXECUTE` to `authenticated` on a new
+SECURITY DEFINER function AND replaces `reset_test_account` again); dry-run clean on financial
+2026-12-11, applied NOWHERE, and awaiting the design partner's review then Mark's go.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2510,6 +2513,65 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   and the VERIFY notice above came back verbatim, differing only in the domain. Post-check on each:
   body md5 **`6f18457ca39086c8466441d995c25166`**. All three projects now report
   `symptom_detections` in the reset's `deleted` map, at both depths.
+
+- **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **DRAFT
+  (pending apply), DRY-RUN CLEAN ON FINANCIAL 2026-12-11, applied NOWHERE.** SHARED
+  (`moosii|financial|onward`) — **identical table and function on all three, onward included, no
+  per-domain branch.**
+  **CLASS: *** REVIEW REQUIRED *** — two reasons: it GRANTS `EXECUTE` to `authenticated` on a new
+  SECURITY DEFINER function (the first app-callable writer in this repo), and it REPLACES
+  `public.reset_test_account`.**
+  **WHY** (backlog, via Mark's brief 2026-12-11; `docs/FINDINGS-activity-log.md`): nothing in the
+  schema records an app open, a session or a last-active time. `auth.users.last_sign_in_at` moves on
+  token refresh, and `user_mlp.created_at` is re-stamped for EVERY user by any `scope:all` rebuild.
+  **WHAT:** (1) `user_activity_events` — 8 columns, RLS on with NO policy, client privileges
+  revoked, 4 named CHECKs (event allow-list; platform allow-list; `app_version ~
+  '^[0-9A-Za-z.+-]{1,32}$'`; and the tying CHECK — `app_open` neither id, `lesson_open` only
+  `lesson_id`, `questionnaire_open` only `questionnaire_id`), one index on
+  `(user_id, occurred_at DESC)`. NO free-text column, and the table comment forbids it ever feeding
+  distress/symptom detection. (2) `log_activity_event(text,uuid,uuid,text,text) RETURNS boolean` —
+  SECURITY DEFINER, `search_path = public, pg_temp`, user from `auth.uid()` (no user parameter),
+  `occurred_at` always server `now()` (no timestamp parameter), `app_open` suppressed to one per
+  user per 30 minutes returning `false`, **no locking by design** (Mark: a rare double insert is
+  acceptable); `EXECUTE` revoked from PUBLIC and anon, granted to `authenticated` only.
+  (3) `reset_test_account` gains ONE line.
+  **THE RESET CHANGE IS ONE ARRAY ENTRY, GENERATED FROM THE LIVE BODY** (psql read `prosrc` on
+  2026-12-11, md5 `6f18457ca39086c8466441d995c25166`, **identical on all three**, i.e. 145's
+  version) — `['user_activity_events','user_id'],` added to `v_activity`. That covers BOTH depths:
+  step 2 loops `v_activity` unconditionally and `full` runs step 2 and THEN `v_onboarding`. After:
+  md5 **`5e8f72b1effdd7f4f7a614886305fa56`** (11,733 chars), asserted by the VERIFY.
+  **PRE-CHECK:** `app_settings.domain` IN (`'financial'`, `'onward'`, `'moosii'`) — ⚠ the stored
+  values are LOWERCASE on all three (measured 2026-12-11); the brief said `'Moosii'`, which would
+  have RAISEd on the Moosii apply. Also: all three FK targets present; an existing table must
+  already have 8 columns; exactly 1 `reset_test_account` whose body md5 is 145's — and a body
+  already at this file's md5 is reported as a re-run rather than rewritten.
+  **VERIFY:** table exists, 8 columns, EMPTY; RLS on with **0 policies**; `anon` and
+  `authenticated` hold **no** table privilege (checked per privilege per role); 4 named CHECKs
+  present AND validated; the index present; `log_activity_event` exists once, is SECURITY DEFINER,
+  pins `search_path`, is executable by `authenticated` and NOT by `anon` or **PUBLIC** (grantee oid
+  0 via `aclexplode`, plus a NULL-acl guard, because default privileges include PUBLIC EXECUTE);
+  the new reset body md5 exact, it names `user_activity_events`, the entry is in `v_activity`, the
+  classify subtree deletes survive, and the signature/SECURITY DEFINER/privileges are unchanged.
+  **DRY RUN (financial, 2026-12-11, whole file in a transaction ending ROLLBACK, `psql exit 0`,
+  wrote nothing):** `146 PRE-CHECK ok: domain=financial, FK targets present, user_activity_events
+  absent, reset_test_account body is 145's known version (md5 6f18457ca...)` → `146 VERIFY ok: ...`
+  Behaviour was then exercised in the same rolled-back transaction with a faked
+  `request.jwt.claims`: first `app_open` → `true`, second within 30 min → `false`, `lesson_open`
+  twice in a row → `true` both times (only `app_open` is capped), `lesson_open` with no id → 23514,
+  unknown event type → `activity_log:bad_event_type` (22023), bad platform and bad `app_version` →
+  23514, unknown `lesson_id` → 23503, anonymous caller → `activity_log:no_user` (28000), and a real
+  `activity`-depth reset reported `user_activity_events: 1` and left 0 rows.
+  **⚠ FOR THE REVIEWER — the one divergence from house convention:** `user_id` references
+  **`public."user"(id)`** as the brief specifies, while EVERY other per-user table targets
+  `auth.users(id)` (113, 144, 076, and CLAUDE.md states it) because `public."user"` only partially
+  covers the auth-uid space. Latent today (Moosii: `auth.users` 11 = `public."user"` 11), but a
+  signed-in parent with no profile row would get 23503 on `app_open`. One-line alternative:
+  `REFERENCES auth.users(id) ON DELETE CASCADE`.
+  **NO TYPES REGEN until the MOOSII apply** (`gen:types` reads Moosii).
+  **UNDO:** `DROP FUNCTION public.log_activity_event(text,uuid,uuid,text,text); DROP TABLE
+  public.user_activity_events;` and restore `reset_test_account` from 145 (the body in git is the
+  prior version).
+  **APPLY ORDER (when it has a go): financial -> onward -> Moosii, each on its own go.**
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
