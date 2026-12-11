@@ -139,7 +139,7 @@ only their own `user_lesson_progress` rows (no CMS caller reads it).
 
 ### Still open: blanket policies 105 did not reach (audited 2026-11-13, both projects)
 
-105 cleaned `completed_items` and `user_lesson_progress`; 112 fixed `user`'s INSERT check. **18 other
+105 cleaned `completed_items` and `user_lesson_progress`; 112 fixed `user`'s INSERT check. **17 other
 tables still carry `"Enable insert for authenticated users only"` `INSERT … TO authenticated
 WITH CHECK (true)`**: `children`, ~~`prompts`~~ (closed by **125**, see below),
 `user_questionnaire_progress`, `user_segement_track`,
