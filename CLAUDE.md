@@ -59,8 +59,10 @@ is code the developer owns and can read, version, and debug. This is non-negotia
   brief asks; follow-ups for them are flagged in the report for that seat, never edited here.
 - **Brief types.** *Investigate / propose* → report with file:line, change nothing. *GO / BUILD-NOW*
   → build to the stated DoD. Decisions Mark states in a brief are settled — don't re-litigate them.
-- **Commit locally and HOLD** unless told to push. A push to `master` deploys Render, so it is
-  Mark's call. Report per project (financial / onward / Moosii) whenever a change touches more than one.
+- **Commit AND PUSH when a slice is done — there is no separate push go** (Mark, 2026-12-11). A
+  push to `master` deploys Render. ⚠ **This rule will be revisited before go-live**, when a deploy
+  starts reaching real users. Report per project (financial / onward / Moosii) whenever a change
+  touches more than one.
 - **Run `npm test` before every commit that touches `src/` or `prompts/`; a red suite blocks the commit.**
 - **ONE LOCAL ENV FILE PER PROJECT, selected by a pointer.** `.env.moosii` / `.env.financial` /
   `.env.onward` (all gitignored by `.env*`); `.env.active` holds one word naming the live one and
@@ -250,12 +252,22 @@ API, not direct Supabase writes. Sanctioned CMS-direct write paths are listed in
 
 ## Auth
 - **CMS admin routes**: Supabase **JWT** (`Authorization: Bearer <jwt>`) verified via
-  `supabase.auth.getUser()`, role and review capabilities from `public."user"` (`role`,
-  `can_review_editorial`, `can_approve_clinical`; `users_internal` is NOT read —
-  `src/middleware/jwtAuth.ts:6-27`). **Capability gates lesson/segment approve + reject ONLY** (5
-  checks, `lessons.ts:71,159` / `segments.ts:190,204,232`): publish/unpublish, quiz approve and image
-  approve need the admin role and nothing else. The route
-  set lives in `src/index.ts`; per-route detail in `docs/api-contract.md`.
+  `supabase.auth.getUser()`, role and capabilities from `public."user"` — `role`,
+  `can_review_editorial`, `can_approve_clinical` AND `can_publish` (126), read best-effort and
+  **FAIL CLOSED**; `users_internal` is NOT read (`src/middleware/jwtAuth.ts:13-32,108-126`).
+  **The admin role gets you IN; a CAPABILITY gates every approve, reject, publish and unpublish**
+  — 14 checks across five route files, so "admin role and nothing else" holds for NONE of them:
+  clinical for lesson approve (`lessons.ts:79`), segment clinical approve (`segments.ts:204`) and
+  **quiz approve** (`quiz.ts:40`); editorial for segment approve (`segments.ts:190`), the lesson
+  editorial step (`lessons.ts:167`) and **image approve** (`images.ts:17`); EITHER for lesson
+  reject (`lessons.ts:187`), quiz unapprove (`quiz.ts:48`) and image reject (`images.ts:81`),
+  while segment reject takes the capability named by the body's `stage` (`segments.ts:232`).
+  **Publish needs `can_publish`** (`lessons.ts:226`, questionnaires `:22`) and **unpublish needs
+  `can_publish` OR clinical** (`lessons.ts:229`, questionnaires `:59`) — so a clinical reviewer can
+  always pull something back without being able to ship it. **On publish the DATABASE is the
+  authority:** `set_lesson_published` re-checks `can_publish` against `p_actor_id` and refuses
+  there too, so the route check only buys a clean 403 instead of a mapped database refusal. The
+  route set lives in `src/index.ts`; per-route detail in `docs/api-contract.md`.
 - **App-facing** (`/classify-update`, `/mlp`): verify the END-USER's Supabase JWT themselves and
   scope to that user; admin callers get the wider mode. Mounted without the admin gate.
 - **`/jobs`**: `INTERNAL_API_KEY` shared secret (server-to-server) OR a CMS admin JWT.
@@ -285,10 +297,11 @@ The backend bypasses RLS (service role); RLS governs the app's and CMS's direct 
   `is_super_admin()` are SECURITY DEFINER (required, or policies recurse).
 - Audit tables (`distress_detections`, `health_detections`) are RLS-on with NO policy —
   backend-only. Reference config (health rules, fact vocabulary) is signed-in read, admin write.
-- **Traps:** policies **OR** together, so a strict policy does not remove a permissive sibling — 18
-  legacy `INSERT … TO authenticated WITH CHECK (true)` policies (`children`, `prompts`,
+- **Traps:** policies **OR** together, so a strict policy does not remove a permissive sibling — 17
+  legacy `INSERT … TO authenticated WITH CHECK (true)` policies (`children`,
   `user_questionnaire_progress`, `user_segement_track`, …) still defeat the `is_super_admin()` INSERT
-  gates on the same tables. A plain (non-invoker) view runs as its owner and bypasses RLS — including when nested
+  gates on the same tables. **`prompts` is NOT among them — 125 dropped its open INSERT policy**, and
+  it now has no INSERT, UPDATE or DELETE policy at all, so no client can write it. A plain (non-invoker) view runs as its owner and bypasses RLS — including when nested
   inside an invoker view. A policy that calls a function reading another RLS table recurses unless
   that function is SECURITY DEFINER. The `postgres` role has BYPASSRLS, so a policy is only tested
   under `SET LOCAL ROLE authenticated` + `request.jwt.claims`.
@@ -303,12 +316,17 @@ The backend bypasses RLS (service role); RLS governs the app's and CMS's direct 
   fields keep their meaning (e.g. `/classify-update` gained `child_health` and `responses[]`).
 
 ## Secrets discipline (strict)
-- `.env` is gitignored and holds real secrets locally (including `FINANCIAL_DB_URL` /
-  `MOOSII_DB_URL` for psql). `.env.example` (committed) is the empty template.
-- The Supabase SERVICE-ROLE key bypasses all RLS — it lives ONLY in `.env` and Render env vars.
-  NEVER in code, NEVER committed, NEVER sent to any frontend.
-- Always verify staged files before committing — confirm `.env` is excluded. Never print tokens,
-  user emails or connection strings in output (redact `postgres(ql)://…`).
+- **The real secrets live in the PER-PROJECT env files** — `.env.moosii` / `.env.financial` /
+  `.env.onward`, one per deployment, selected by the `.env.active` pointer (see "How work is run"),
+  each holding that project's keys and its `MOOSII_DB_URL` / `FINANCIAL_DB_URL` / `ONWARD_DB_URL`
+  for psql. A legacy single `.env` is still honoured last in the resolution order if one exists.
+  **`.env.example` (committed) is the empty template and the ONLY env file that is ever committed.**
+- The Supabase SERVICE-ROLE key bypasses all RLS — it lives ONLY in those env files and Render env
+  vars. NEVER in code, NEVER committed, NEVER sent to any frontend. Each project's key is its own:
+  one project's key in another's env file is what the boot check exists to catch (invariant 4).
+- Always verify staged files before committing — confirm every `.env*` except `.env.example` is
+  excluded. Never print tokens, user emails or connection strings in output (redact
+  `postgres(ql)://…`).
 - **Enforced by `.githooks/pre-commit` (fails closed):** any staged `.env` / `.env.*` at any depth,
   except `.env.example`, refuses the commit; so does any failure to read the staged list.
   `core.hooksPath=.githooks` is set by `npm install` (`prepare`). `.gitignore` covers `.env*` too.
