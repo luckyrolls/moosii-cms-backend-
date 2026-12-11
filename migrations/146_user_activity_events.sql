@@ -65,8 +65,8 @@ BEGIN
   END IF;
 
   -- FK targets must exist before the table is created.
-  IF to_regclass('public."user"') IS NULL THEN
-    RAISE EXCEPTION '146 PRE-CHECK: public."user" is missing -- it is the user_id FK target';
+  IF to_regclass('auth.users') IS NULL THEN
+    RAISE EXCEPTION '146 PRE-CHECK: auth.users is missing -- it is the user_id FK target';
   END IF;
   IF to_regclass('public.lessons') IS NULL OR to_regclass('public.questionnaire') IS NULL THEN
     RAISE EXCEPTION '146 PRE-CHECK: lessons and/or questionnaire are missing -- both are FK targets';
@@ -113,16 +113,13 @@ $pre$;
 -- only writer is log_activity_event() below, which inserts and never updates.
 CREATE TABLE IF NOT EXISTS public.user_activity_events (
   id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  -- FK target per Mark's brief. NOTE FOR THE REVIEWER: every other per-user table in this repo
-  -- targets auth.users(id) -- 113's user_activity_followups does, 144's symptom_detections does,
-  -- 076 set the convention, and CLAUDE.md states it ("Per-user FKs that must cover every
-  -- signed-in user target auth.users(id)"), because public."user" only PARTIALLY covers the
-  -- auth-uid space: an app parent may have no profile row. Where that happens, auth.uid() is a
-  -- real signed-in user whose INSERT here would fail 23503 and the app would see an error on
-  -- app_open. Today the two sets match exactly on Moosii (auth.users 11, public."user" 11,
-  -- measured 2026-12-11), so this is latent, not broken. The one-line house alternative is
-  -- REFERENCES auth.users(id) ON DELETE CASCADE.
-  user_id          uuid        NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE,
+  -- THE HOUSE CONVENTION, per the design-partner review (2026-12-11): a per-user FK that must
+  -- cover every signed-in user targets auth.users(id) -- 113's user_activity_followups does,
+  -- 144's symptom_detections does, 076 set the convention and CLAUDE.md states it. public."user"
+  -- only PARTIALLY covers the auth-uid space: an app parent may have no profile row, and such a
+  -- parent is still a real auth.uid() who must be able to log an app_open. Targeting
+  -- public."user" would fail 23503 for exactly those users -- the quietest, newest ones.
+  user_id          uuid        NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   event_type       text        NOT NULL,
   -- ON DELETE CASCADE matches 113 (user_activity_followups.lesson_id) and is also FORCED by the
   -- tying CHECK below: ON DELETE SET NULL would null the id a 'lesson_open' row requires and
@@ -164,7 +161,9 @@ COMMENT ON TABLE public.user_activity_events IS
 COMMENT ON COLUMN public.user_activity_events.occurred_at IS
   'SERVER timestamp (now()) at the moment of the call. The function takes no timestamp parameter, so a client cannot backdate an event.';
 COMMENT ON COLUMN public.user_activity_events.user_id IS
-  'The caller, from auth.uid() inside log_activity_event -- never a parameter.';
+  'The caller, from auth.uid() inside log_activity_event -- never a parameter. FK to auth.users(id) '
+  'ON DELETE CASCADE, the house convention (076/113/144), because it must cover every signed-in '
+  'user including an app parent with no public."user" profile row.';
 
 CREATE INDEX IF NOT EXISTS user_activity_events_user_occurred_idx
   ON public.user_activity_events (user_id, occurred_at DESC);
@@ -210,6 +209,18 @@ BEGIN
   IF p_event_type IS NULL OR p_event_type NOT IN ('app_open', 'lesson_open', 'questionnaire_open') THEN
     RAISE EXCEPTION 'activity_log:bad_event_type: % is not one of app_open | lesson_open | questionnaire_open',
       coalesce(p_event_type, '(null)') USING ERRCODE = '22023';
+  END IF;
+
+  -- Argument validation runs BEFORE the app_open dedupe (design-partner review, 2026-12-11), so
+  -- a bad argument always fails loudly instead of being swallowed as a suppressed-but-valid call
+  -- inside the 30-minute window. Same rules as the table CHECKs, which remain the authority.
+  IF p_platform IS NOT NULL AND p_platform NOT IN ('ios', 'android', 'web') THEN
+    RAISE EXCEPTION 'activity_log:bad_platform: % is not one of ios | android | web', p_platform
+      USING ERRCODE = '22023';
+  END IF;
+  IF p_app_version IS NOT NULL AND p_app_version !~ '^[0-9A-Za-z.+-]{1,32}$' THEN
+    RAISE EXCEPTION 'activity_log:bad_app_version: % does not match ^[0-9A-Za-z.+-]{1,32}$',
+      p_app_version USING ERRCODE = '22023';
   END IF;
 
   -- app_open: at most one row per user per 30 minutes. A rare double insert from two simultaneous
@@ -516,7 +527,8 @@ DECLARE
   v_priv     text := '';
   v_cons     int;
 BEGIN
-  -- (a) the table: exists, 8 columns, EMPTY (this file seeds nothing)
+  -- (a) the table: exists, 8 columns. The row count is REPORTED, never asserted: this file seeds
+  -- nothing, but a re-run after the app has started logging must still pass.
   IF to_regclass('public.user_activity_events') IS NULL THEN
     RAISE EXCEPTION '146 VERIFY: user_activity_events does not exist';
   END IF;
@@ -524,7 +536,6 @@ BEGIN
    WHERE table_schema = 'public' AND table_name = 'user_activity_events';
   IF v_n <> 8 THEN RAISE EXCEPTION '146 VERIFY: user_activity_events has % columns, expected 8', v_n; END IF;
   EXECUTE 'SELECT count(*) FROM public.user_activity_events' INTO v_rows;
-  IF v_rows <> 0 THEN RAISE EXCEPTION '146 VERIFY: user_activity_events holds % row(s), expected 0', v_rows; END IF;
 
   -- (b) RLS on, ZERO policies
   SELECT c.relrowsecurity INTO v_rls FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -630,7 +641,7 @@ BEGIN
     RAISE EXCEPTION '146 VERIFY: service_role cannot execute reset_test_account';
   END IF;
 
-  RAISE NOTICE '146 VERIFY ok: user_activity_events (8 cols) created EMPTY with RLS on and 0 policies; anon and authenticated hold NO table privilege; 4 named CHECKs validated (type, platform, app_version, item-matches-type); the (user_id, occurred_at DESC) index present. log_activity_event is SECURITY DEFINER with search_path pinned, executable by authenticated and NOT by anon or PUBLIC. reset_test_account body md5 5e8f72b1effdd7f4f7a614886305fa56 (was 6f18457ca39086c8466441d995c25166) and now clears user_activity_events at BOTH depths via v_activity, with the classify subtree untouched. Nothing reads the table yet.';
+  RAISE NOTICE '146 VERIFY ok: user_activity_events (8 cols) holds % row(s) (this file seeds none), with RLS on and 0 policies; anon and authenticated hold NO table privilege; 4 named CHECKs validated (type, platform, app_version, item-matches-type); the (user_id, occurred_at DESC) index present. log_activity_event is SECURITY DEFINER with search_path pinned, executable by authenticated and NOT by anon or PUBLIC. reset_test_account body md5 5e8f72b1effdd7f4f7a614886305fa56 (was 6f18457ca39086c8466441d995c25166) and now clears user_activity_events at BOTH depths via v_activity, with the classify subtree untouched. Nothing reads the table yet.', v_rows;
 END
 $ver$;
 

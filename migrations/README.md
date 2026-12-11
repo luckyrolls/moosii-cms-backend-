@@ -38,9 +38,10 @@ Moosii), so the three projects are level again at **143**.
 **145 was REVIEWED AND APPROVED by the planning chat (2026-12-06)** and travelled WITH 144 — it
 replaces `reset_test_account`, so it is still a function replacement and its md5 guard (one known
 prior body, identical on all three) is what made that safe.
-**146 is DRAFT on all three and REVIEW REQUIRED** (it grants `EXECUTE` to `authenticated` on a new
-SECURITY DEFINER function AND replaces `reset_test_account` again); dry-run clean on financial
-2026-12-11, applied NOWHERE, and awaiting the design partner's review then Mark's go.
+**146 is REVIEWED AND APPROVED (design partner, 2026-12-11, with three changes) and DRAFT on all
+three** — it grants `EXECUTE` to `authenticated` on a new SECURITY DEFINER function AND replaces
+`reset_test_account` again; re-dry-run clean on financial 2026-12-11 after the revision, applied
+NOWHERE, with Mark's go for FINANCIAL ONLY (onward and Moosii each need their own).
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2515,7 +2516,8 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `symptom_detections` in the reset's `deleted` map, at both depths.
 
 - **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **DRAFT
-  (pending apply), DRY-RUN CLEAN ON FINANCIAL 2026-12-11, applied NOWHERE.** SHARED
+  (pending apply), REVIEWED AND APPROVED (design partner, 2026-12-11) WITH THREE CHANGES,
+  RE-DRY-RUN CLEAN ON FINANCIAL 2026-12-11, applied NOWHERE.** SHARED
   (`moosii|financial|onward`) — **identical table and function on all three, onward included, no
   per-domain branch.**
   **CLASS: *** REVIEW REQUIRED *** — two reasons: it GRANTS `EXECUTE` to `authenticated` on a new
@@ -2525,15 +2527,18 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   schema records an app open, a session or a last-active time. `auth.users.last_sign_in_at` moves on
   token refresh, and `user_mlp.created_at` is re-stamped for EVERY user by any `scope:all` rebuild.
   **WHAT:** (1) `user_activity_events` — 8 columns, RLS on with NO policy, client privileges
-  revoked, 4 named CHECKs (event allow-list; platform allow-list; `app_version ~
+  revoked, `user_id` FK to **`auth.users(id)` ON DELETE CASCADE** (the house convention — see the
+  review changes below), 4 named CHECKs (event allow-list; platform allow-list; `app_version ~
   '^[0-9A-Za-z.+-]{1,32}$'`; and the tying CHECK — `app_open` neither id, `lesson_open` only
   `lesson_id`, `questionnaire_open` only `questionnaire_id`), one index on
   `(user_id, occurred_at DESC)`. NO free-text column, and the table comment forbids it ever feeding
   distress/symptom detection. (2) `log_activity_event(text,uuid,uuid,text,text) RETURNS boolean` —
   SECURITY DEFINER, `search_path = public, pg_temp`, user from `auth.uid()` (no user parameter),
-  `occurred_at` always server `now()` (no timestamp parameter), `app_open` suppressed to one per
-  user per 30 minutes returning `false`, **no locking by design** (Mark: a rare double insert is
-  acceptable); `EXECUTE` revoked from PUBLIC and anon, granted to `authenticated` only.
+  `occurred_at` always server `now()` (no timestamp parameter), **arguments validated BEFORE the
+  dedupe** with named `22023` errors (`activity_log:bad_event_type`, `activity_log:bad_platform`,
+  `activity_log:bad_app_version`), then `app_open` suppressed to one per user per 30 minutes
+  returning `false`, **no locking by design** (Mark: a rare double insert is acceptable);
+  `EXECUTE` revoked from PUBLIC and anon, granted to `authenticated` only.
   (3) `reset_test_account` gains ONE line.
   **THE RESET CHANGE IS ONE ARRAY ENTRY, GENERATED FROM THE LIVE BODY** (psql read `prosrc` on
   2026-12-11, md5 `6f18457ca39086c8466441d995c25166`, **identical on all three**, i.e. 145's
@@ -2545,33 +2550,48 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   have RAISEd on the Moosii apply. Also: all three FK targets present; an existing table must
   already have 8 columns; exactly 1 `reset_test_account` whose body md5 is 145's — and a body
   already at this file's md5 is reported as a re-run rather than rewritten.
-  **VERIFY:** table exists, 8 columns, EMPTY; RLS on with **0 policies**; `anon` and
+  **VERIFY:** table exists, 8 columns, and its **row count is REPORTED, not asserted** (this file
+  seeds none, but a re-run after the app has started logging must still pass); RLS on with
+  **0 policies**; `anon` and
   `authenticated` hold **no** table privilege (checked per privilege per role); 4 named CHECKs
   present AND validated; the index present; `log_activity_event` exists once, is SECURITY DEFINER,
   pins `search_path`, is executable by `authenticated` and NOT by `anon` or **PUBLIC** (grantee oid
   0 via `aclexplode`, plus a NULL-acl guard, because default privileges include PUBLIC EXECUTE);
   the new reset body md5 exact, it names `user_activity_events`, the entry is in `v_activity`, the
   classify subtree deletes survive, and the signature/SECURITY DEFINER/privileges are unchanged.
-  **DRY RUN (financial, 2026-12-11, whole file in a transaction ending ROLLBACK, `psql exit 0`,
-  wrote nothing):** `146 PRE-CHECK ok: domain=financial, FK targets present, user_activity_events
-  absent, reset_test_account body is 145's known version (md5 6f18457ca...)` → `146 VERIFY ok: ...`
+  **THE REVIEW'S THREE CHANGES (design partner, 2026-12-11; nothing else moved, and the reset body
+  and its md5 are byte-identical to the reviewed draft):** (1) `user_id` now references
+  **`auth.users(id)` ON DELETE CASCADE** instead of `public."user"(id)` — the house convention
+  (076/113/144, stated in CLAUDE.md), because `public."user"` only PARTIALLY covers the auth-uid
+  space and a parent with no profile row would otherwise get 23503 on `app_open`; the PRE-CHECK FK
+  test and the column comment moved with it. (2) `p_platform` and `p_app_version` are validated
+  **BEFORE** the 30-minute `app_open` dedupe, with named `22023` errors
+  (`activity_log:bad_platform`, `activity_log:bad_app_version`) — previously a bad argument inside
+  the window was swallowed as a quiet `false` and never reached the CHECK. The CHECKs remain the
+  authority. (3) VERIFY (a) no longer RAISEs when the table holds rows; it reports the count, so a
+  re-run after the app starts logging still passes.
+  **RE-DRY RUN AFTER THE REVISION (financial, 2026-12-11, whole file in a transaction ending
+  ROLLBACK, `psql exit 0`, wrote nothing):** `146 PRE-CHECK ok: domain=financial, FK targets
+  present, user_activity_events absent, reset_test_account body is 145's known version (md5
+  6f18457ca...)` → `146 VERIFY ok: ... holds 0 row(s) (this file seeds none) ...`
   Behaviour was then exercised in the same rolled-back transaction with a faked
-  `request.jwt.claims`: first `app_open` → `true`, second within 30 min → `false`, `lesson_open`
-  twice in a row → `true` both times (only `app_open` is capped), `lesson_open` with no id → 23514,
-  unknown event type → `activity_log:bad_event_type` (22023), bad platform and bad `app_version` →
-  23514, unknown `lesson_id` → 23503, anonymous caller → `activity_log:no_user` (28000), and a real
-  `activity`-depth reset reported `user_activity_events: 1` and left 0 rows.
-  **⚠ FOR THE REVIEWER — the one divergence from house convention:** `user_id` references
-  **`public."user"(id)`** as the brief specifies, while EVERY other per-user table targets
-  `auth.users(id)` (113, 144, 076, and CLAUDE.md states it) because `public."user"` only partially
-  covers the auth-uid space. Latent today (Moosii: `auth.users` 11 = `public."user"` 11), but a
-  signed-in parent with no profile row would get 23503 on `app_open`. One-line alternative:
-  `REFERENCES auth.users(id) ON DELETE CASCADE`.
+  `request.jwt.claims`: `user_id` FK confirmed to target `auth.users` with **0** constraints on the
+  table referencing `public."user"`; first `app_open` → `true`, second within 30 min → `false`;
+  **bad platform and bad `app_version` INSIDE the 30-minute window now refused with
+  `activity_log:bad_platform` / `activity_log:bad_app_version` (22023)** rather than returning
+  `false`; `lesson_open` twice in a row → `true` both times (only `app_open` is capped);
+  `lesson_open` with no id → 23514; unknown event type → `activity_log:bad_event_type` (22023);
+  `questionnaire_open` given a lesson id → 23514; unknown `lesson_id` → 23503; **a caller with NO
+  `public."user"` row logged an event successfully** (an auth user created inside the rolled-back
+  transaction, its trigger-made profile row deleted, no pre-existing row touched); a uuid in
+  neither table → 23503; anonymous caller → `activity_log:no_user` (28000); and a real
+  `activity`-depth reset reported `user_activity_events: 5` and left 0 rows for that user.
   **NO TYPES REGEN until the MOOSII apply** (`gen:types` reads Moosii).
   **UNDO:** `DROP FUNCTION public.log_activity_event(text,uuid,uuid,text,text); DROP TABLE
   public.user_activity_events;` and restore `reset_test_account` from 145 (the body in git is the
   prior version).
-  **APPLY ORDER (when it has a go): financial -> onward -> Moosii, each on its own go.**
+  **APPLY ORDER: financial -> onward -> Moosii, each on its own go.** Mark's go covers
+  **FINANCIAL ONLY** (2026-12-11).
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the

@@ -4734,9 +4734,10 @@ there is no backend route for it, and **nothing reads it yet**: no endpoint, no 
 MLP input. It exists so the product can answer "when was this person last here", which nothing in
 the schema could answer before (`docs/FINDINGS-activity-log.md`).
 
-⚠ **Migration 146 is DRAFT and REVIEW REQUIRED** (it grants `EXECUTE` to `authenticated` on a new
-`SECURITY DEFINER` function and it replaces `reset_test_account`). The table and function are
-IDENTICAL on moosii, financial and onward — no per-domain branch.
+⚠ **Migration 146 is DRAFT (pending apply).** It was REVIEW REQUIRED (it grants `EXECUTE` to
+`authenticated` on a new `SECURITY DEFINER` function and it replaces `reset_test_account`); the
+**design-partner review passed on 2026-12-11 with three changes**, all of them in the committed
+file. The table and function are IDENTICAL on moosii, financial and onward — no per-domain branch.
 
 ### `log_activity_event(...)` — app-facing database call, not an HTTP route
 
@@ -4755,12 +4756,13 @@ suppressed.** The only suppression is the app-open rule below.
 
 | property | behaviour |
 |---|---|
-| caller | **`auth.uid()`, always.** There is no user-id parameter, so a client cannot log for anyone else. A call with no signed-in user raises `activity_log:no_user` (`28000`). |
+| caller | **`auth.uid()`, always.** There is no user-id parameter, so a client cannot log for anyone else. A call with no signed-in user raises `activity_log:no_user` (`28000`). `user_id` is an FK to **`auth.users(id)` ON DELETE CASCADE** (the house convention, 076/113/144), so a signed-in parent who has no `public."user"` profile row can still log events; a uuid in neither table is `23503`. |
 | timestamp | **server `now()`, always.** There is no timestamp parameter, so a client cannot backdate an event. |
 | **the 30-minute rule** | for `app_open` ONLY: if the caller already has an `app_open` in the last 30 minutes, **nothing is written and the call returns `false`**. It is not an error. `lesson_open` and `questionnaire_open` are NOT rate-limited. Two simultaneous calls may both write — accepted deliberately (Mark, 2026-12-11); there is no lock and no unique index, so a cold start never blocks here. |
 | item/event pairing | enforced by a CHECK: `app_open` carries neither id, `lesson_open` carries only `lesson_id`, `questionnaire_open` carries only `questionnaire_id`. An id passed for the wrong event type is dropped by the function and then refused by the CHECK (`23514`). |
 | unknown ids | `lesson_id` / `questionnaire_id` are FKs, so an id that does not exist is `23503`. |
-| bad values | an unknown `p_event_type` raises `activity_log:bad_event_type` (`22023`); a bad `p_platform` or `p_app_version` is `23514`. |
+| bad values | all raise `22023` with a named error: `activity_log:bad_event_type`, `activity_log:bad_platform`, `activity_log:bad_app_version`. The table CHECKs remain the authority; these names exist so the app gets a readable error instead of a raw `23514`. |
+| validation order | **arguments are validated BEFORE the 30-minute rule**, so a bad `p_platform` or `p_app_version` on an `app_open` inside the window still raises rather than returning a quiet `false`. |
 | EXECUTE | `authenticated` only — revoked from `PUBLIC` and `anon`, and **not granted to `service_role`** (the backend does not call it). |
 
 **It is a `SECURITY DEFINER` function because the table is not client-accessible at all:**
