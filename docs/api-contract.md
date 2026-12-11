@@ -4727,17 +4727,20 @@ be turned on, and 128's PRE-CHECK refuses rather than rewriting 69 track rows fi
 
 ---
 
-## 14. App-activity log — BUILT, NOT APPLIED (migration 146; all three domains)
+## 14. App-activity log — APPLIED ON FINANCIAL (migration 146; all three domains)
 
 An append-only log of app opens and screen opens, written by the app **directly on Supabase** —
 there is no backend route for it, and **nothing reads it yet**: no endpoint, no view, no report, no
 MLP input. It exists so the product can answer "when was this person last here", which nothing in
 the schema could answer before (`docs/FINDINGS-activity-log.md`).
 
-⚠ **Migration 146 is DRAFT (pending apply).** It was REVIEW REQUIRED (it grants `EXECUTE` to
-`authenticated` on a new `SECURITY DEFINER` function and it replaces `reset_test_account`); the
-**design-partner review passed on 2026-12-11 with three changes**, all of them in the committed
-file. The table and function are IDENTICAL on moosii, financial and onward — no per-domain branch.
+**Migration 146 is APPLIED ON FINANCIAL ONLY (2026-12-11).** It was REVIEW REQUIRED (it grants
+`EXECUTE` to `authenticated` on a new `SECURITY DEFINER` function and it replaces
+`reset_test_account`); the design-partner review passed on 2026-12-11 with three changes, all of
+them in the applied file. ⚠ **onward and Moosii each need their own go** — until then neither the
+table nor the function exists there, and an app calling the rpc on those projects gets
+`42883 function does not exist`. The table and function are IDENTICAL on all three domains — no
+per-domain branch.
 
 ### `log_activity_event(...)` — app-facing database call, not an HTTP route
 

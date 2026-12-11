@@ -38,10 +38,11 @@ Moosii), so the three projects are level again at **143**.
 **145 was REVIEWED AND APPROVED by the planning chat (2026-12-06)** and travelled WITH 144 — it
 replaces `reset_test_account`, so it is still a function replacement and its md5 guard (one known
 prior body, identical on all three) is what made that safe.
-**146 is REVIEWED AND APPROVED (design partner, 2026-12-11, with three changes) and DRAFT on all
-three** — it grants `EXECUTE` to `authenticated` on a new SECURITY DEFINER function AND replaces
-`reset_test_account` again; re-dry-run clean on financial 2026-12-11 after the revision, applied
-NOWHERE, with Mark's go for FINANCIAL ONLY (onward and Moosii each need their own).
+**146 is APPLIED ON FINANCIAL ONLY (2026-12-11)** — REVIEWED AND APPROVED (design partner,
+2026-12-11, with three changes) before the apply; it grants `EXECUTE` to `authenticated` on a new
+SECURITY DEFINER function AND replaces `reset_test_account` again. **The projects are therefore NOT
+level: financial 146 · onward 145 · Moosii 145.** onward and Moosii each need their own go, in that
+order, and **types are NOT regenerated until the Moosii apply** (`gen:types` reads Moosii).
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2515,9 +2516,9 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   body md5 **`6f18457ca39086c8466441d995c25166`**. All three projects now report
   `symptom_detections` in the reset's `deleted` map, at both depths.
 
-- **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **DRAFT
-  (pending apply), REVIEWED AND APPROVED (design partner, 2026-12-11) WITH THREE CHANGES,
-  RE-DRY-RUN CLEAN ON FINANCIAL 2026-12-11, applied NOWHERE.** SHARED
+- **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **APPLIED ON
+  FINANCIAL 2026-12-11; onward and Moosii PENDING their own goes.** REVIEWED AND APPROVED (design
+  partner, 2026-12-11) WITH THREE CHANGES, re-dry-run clean on financial before the apply. SHARED
   (`moosii|financial|onward`) — **identical table and function on all three, onward included, no
   per-domain branch.**
   **CLASS: *** REVIEW REQUIRED *** — two reasons: it GRANTS `EXECUTE` to `authenticated` on a new
@@ -2590,8 +2591,28 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **UNDO:** `DROP FUNCTION public.log_activity_event(text,uuid,uuid,text,text); DROP TABLE
   public.user_activity_events;` and restore `reset_test_account` from 145 (the body in git is the
   prior version).
-  **APPLY ORDER: financial -> onward -> Moosii, each on its own go.** Mark's go covers
+  **APPLY ORDER: financial -> onward -> Moosii, each on its own go.** Mark's go covered
   **FINANCIAL ONLY** (2026-12-11).
+  **APPLIED — FINANCIAL, 2026-12-11** (`postgres`, system_identifier `7678069749886157684`,
+  PG 17.6, `app_settings.domain = financial`; run from the committed file at `2a8835f`,
+  `psql exit 0`, `COMMIT`). PRE-CHECK: `146 PRE-CHECK ok: domain=financial, FK targets present,
+  user_activity_events absent, reset_test_account body is 145's known version (md5
+  6f18457ca39086c8466441d995c25166)`. VERIFY: `146 VERIFY ok: user_activity_events (8 cols) holds 0
+  row(s) (this file seeds none), with RLS on and 0 policies; anon and authenticated hold NO table
+  privilege; 4 named CHECKs validated (type, platform, app_version, item-matches-type); the
+  (user_id, occurred_at DESC) index present. log_activity_event is SECURITY DEFINER with
+  search_path pinned, executable by authenticated and NOT by anon or PUBLIC. reset_test_account
+  body md5 5e8f72b1effdd7f4f7a614886305fa56 (was 6f18457ca39086c8466441d995c25166) and now clears
+  user_activity_events at BOTH depths via v_activity, with the classify subtree untouched. Nothing
+  reads the table yet.`
+  Independent read-only post-check: 8 columns, 0 rows, RLS on, **0 policies**; the three FKs are
+  `user_id -> auth.users` (CASCADE), `lesson_id -> lessons`, `questionnaire_id -> questionnaire`,
+  with **0** constraints referencing `public."user"`; 4 validated CHECKs; `anon`/`authenticated`
+  hold no table privilege; `log_activity_event` SECURITY DEFINER, executable by `authenticated`,
+  not by `anon`, and **PUBLIC holds no EXECUTE** (0 acl entries for grantee 0); the body carries
+  both new named errors; `reset_test_account` at `5e8f72b1effdd7f4f7a614886305fa56` and naming the
+  new table. `auth.users` 3 / `public."user"` 3 unchanged, `distress_detections` and
+  `symptom_detections` still 0 rows.
 
 - **onward/005 — demo mode + Mark's approve/publish** — **APPLIED onward (2026-12-06, Mark's go),
   rehearsed the same day.** *** ONWARD ONLY ***. **CLASS: REVIEW REQUIRED — this is a capability change, the
