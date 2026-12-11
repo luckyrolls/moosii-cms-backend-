@@ -5267,6 +5267,97 @@ export type Database = {
         };
         Relationships: [];
       };
+      user_activity_events: {
+        Row: {
+          app_version: string | null;
+          event_type: string;
+          id: string;
+          lesson_id: string | null;
+          occurred_at: string;
+          platform: string | null;
+          questionnaire_id: string | null;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          app_version?: string | null;
+          event_type: string;
+          id?: string;
+          lesson_id?: string | null;
+          occurred_at?: string;
+          platform?: string | null;
+          questionnaire_id?: string | null;
+          user_id: string;
+        };
+        Update: {
+          app_version?: string | null;
+          event_type?: string;
+          id?: string;
+          lesson_id?: string | null;
+          occurred_at?: string;
+          platform?: string | null;
+          questionnaire_id?: string | null;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "user_activity_events_lesson_id_fkey";
+            columns: ["lesson_id"];
+            isOneToOne: false;
+            referencedRelation: "lesson_questions";
+            referencedColumns: ["parent_lesson_id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_lesson_id_fkey";
+            columns: ["lesson_id"];
+            isOneToOne: false;
+            referencedRelation: "lesson_segment_counts_with_track";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_lesson_id_fkey";
+            columns: ["lesson_id"];
+            isOneToOne: false;
+            referencedRelation: "lessons";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_lesson_id_fkey";
+            columns: ["lesson_id"];
+            isOneToOne: false;
+            referencedRelation: "lessons_review_status";
+            referencedColumns: ["lesson_id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_lesson_id_fkey";
+            columns: ["lesson_id"];
+            isOneToOne: false;
+            referencedRelation: "lessons_with_track_name";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_lesson_id_fkey";
+            columns: ["lesson_id"];
+            isOneToOne: false;
+            referencedRelation: "v_lesson_details";
+            referencedColumns: ["lesson_id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_questionnaire_id_fkey";
+            columns: ["questionnaire_id"];
+            isOneToOne: false;
+            referencedRelation: "questionnaire";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "user_activity_events_questionnaire_id_fkey";
+            columns: ["questionnaire_id"];
+            isOneToOne: false;
+            referencedRelation: "questionnaire_with_track_name";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       user_activity_followups: {
         Row: {
           asks: number;
@@ -7874,6 +7965,16 @@ export type Database = {
       is_super_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
       lesson_publish_blocker: { Args: { p_lesson_id: string }; Returns: string };
       lesson_with_quiz_derive: { Args: { p_lesson_id: string }; Returns: boolean };
+      log_activity_event: {
+        Args: {
+          p_app_version?: string;
+          p_event_type: string;
+          p_lesson_id?: string;
+          p_platform?: string;
+          p_questionnaire_id?: string;
+        };
+        Returns: boolean;
+      };
       reader_lesson_visible: { Args: { p_lesson_id: string }; Returns: boolean };
       rebuild_user_mlp: { Args: { p_items: Json; p_user_id: string }; Returns: number };
       recompute_seg_status: { Args: { p_seg_id: string }; Returns: string };
