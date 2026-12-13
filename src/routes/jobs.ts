@@ -4,16 +4,29 @@ import { createAndStartJob } from "../jobs/runner";
 import { apiError } from "../lib/errors";
 import { checkJobPrecondition } from "../lib/jobPreconditions";
 import { isActivePipelineViolation } from "../lib/importConflicts";
+import { ACTOR_JOB_TYPES, stampActor } from "../lib/trackIntroDraft";
 import { findActivePipelineJob, pipelineInProgressError } from "../lib/activePipeline";
 
 const router = Router();
 
 router.post("/", async (req: Request, res: Response): Promise<void> => {
-  const { type, input = {} } = req.body as { type?: string; input?: Record<string, unknown> };
+  const { type, input: sent = {} } = req.body as { type?: string; input?: Record<string, unknown> };
+  let input = sent;
 
   if (!type) {
     res.status(400).json({ error: "type is required" });
     return;
+  }
+
+  // Jobs that write on a person's behalf carry that person, from the verified token only.
+  if (ACTOR_JOB_TYPES.has(type)) {
+    const stamped = stampActor(sent, req.user);
+    if (!stamped) {
+      apiError(res, 403, "track_intro_actor_required",
+        "This job must be started by a signed-in admin; the internal key names no person.");
+      return;
+    }
+    input = stamped;
   }
 
   try {

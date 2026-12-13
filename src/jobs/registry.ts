@@ -8,6 +8,8 @@ import { regenSegmentContentHandler } from "./handlers/regenSegmentContent";
 import { generateQuizHandler } from "./handlers/generateQuiz";
 import { generateTrackContentHandler } from "./handlers/generateTrackContent";
 import { generateTrackImagesHandler } from "./handlers/generateTrackImages";
+import { generateTrackIntroHandler } from "./handlers/generateTrackIntro";
+import { generateTrackIntrosHandler } from "./handlers/generateTrackIntros";
 import { rebuildMlpHandler } from "./handlers/rebuildMlp";
 import { generateQuestionnaireHandler } from "./handlers/generateQuestionnaire";
 import { reviewLessonHandler } from "./handlers/reviewLesson";
@@ -40,6 +42,8 @@ const registry: Record<string, JobHandler> = {
   generate_quiz:            generateQuizHandler,
   generate_track_content:   generateTrackContentHandler,
   generate_track_images:    generateTrackImagesHandler,
+  generate_track_intro:     generateTrackIntroHandler,
+  generate_track_intros:    generateTrackIntrosHandler,
   rebuild_mlp:              rebuildMlpHandler,
   generate_questionnaire:   generateQuestionnaireHandler,
   review_lesson:            reviewLessonHandler,

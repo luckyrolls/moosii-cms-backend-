@@ -256,7 +256,9 @@ API, not direct Supabase writes. Sanctioned CMS-direct write paths are listed in
   `can_review_editorial`, `can_approve_clinical` AND `can_publish` (126), read best-effort and
   **FAIL CLOSED**; `users_internal` is NOT read (`src/middleware/jwtAuth.ts:13-32,108-126`).
   **The admin role gets you IN; a CAPABILITY gates every approve, reject, publish and unpublish**
-  — 14 checks across five route files, so "admin role and nothing else" holds for NONE of them:
+  — 14 checks across five route files, so "admin role and nothing else" holds for NONE of them.
+  **ONE EXCEPTION: track-intro approval** (`POST /tracks/:id/intro/approve`, `trackIntros.ts:89`) is
+  ANY ADMIN until clinical gating lands; it becomes `can_approve_clinical` before real users. The 14:
   clinical for lesson approve (`lessons.ts:79`), segment clinical approve (`segments.ts:204`) and
   **quiz approve** (`quiz.ts:40`); editorial for segment approve (`segments.ts:190`), the lesson
   editorial step (`lessons.ts:167`) and **image approve** (`images.ts:17`); EITHER for lesson
@@ -270,7 +272,9 @@ API, not direct Supabase writes. Sanctioned CMS-direct write paths are listed in
   route set lives in `src/index.ts`; per-route detail in `docs/api-contract.md`.
 - **App-facing** (`/classify-update`, `/mlp`): verify the END-USER's Supabase JWT themselves and
   scope to that user; admin callers get the wider mode. Mounted without the admin gate.
-- **`/jobs`**: `INTERNAL_API_KEY` shared secret (server-to-server) OR a CMS admin JWT.
+- **`/jobs`**: `INTERNAL_API_KEY` shared secret (server-to-server) OR a CMS admin JWT. A job that
+  writes on a person's behalf (the track-intro drafts) needs the JWT: the route stamps
+  `input.requested_by` from it and refuses the shared secret, which names nobody (invariant 7).
 - **Partner intake** (`POST /facts` and `POST /facts/batch`, financial only — 404 elsewhere, checked
   BEFORE auth): `FACTS_API_KEY`, its OWN key scoped to those two routes — `INTERNAL_API_KEY` is rejected; compared
   constant-time. Required at boot when `DOMAIN=financial` (≥32 chars, no surrounding whitespace,

@@ -24,6 +24,7 @@ Each hand-applied file's header carries a line like
 high-water number is bumped as migrations are added.
 **148 and 149 are APPLIED ON ALL THREE** (2026-12-13, track intros; financial on its own go, then onward →
 Moosii together on Mark's second go), so the three projects are level again at **149**.
+**150 is a DRAFT (pending apply) on all three**, and **onward/012** (which requires it) on onward.
 (Current APPLIED high-water, per project from 069: **financial 149 · onward 149 · Moosii 149** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
@@ -2695,6 +2696,19 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   tests / 804 pass / 111 skipped / 0 fail.
   **APPLY ORDER: financial -> onward -> Moosii, each on its own go** — financial on 2026-12-13, then
   onward and Moosii on Mark's second go the same day.
+
+- **150 — track-intro drafting: `prompt_blocks.block_type` gains `track_intro`, plus the prompt rows for
+  moosii and financial** — **DRAFT (pending apply).** SHARED. Widens one CHECK on all three; seeds three
+  rows on moosii and financial (`prompts` `track_intro_draft`; blocks `track_intro_voice_v1`, which differs
+  per domain, and `track_intro_rules_v1`). **Onward gets the CHECK only**; its rows are onward/012. Requires
+  148 + 149 and 110's exact CHECK text. Not re-runnable. Until it is applied, both drafting jobs fail with
+  `track_intro_prompt_missing` and nothing else changes. Contract §16. **NO TYPES REGEN.**
+- **onward/012 — the track-intro drafting prompt for onward** — **DRAFT (pending apply).** *** ONWARD
+  ONLY ***. Three rows; the prompt and rules text are identical to 150's (a unit test compares them), the
+  voice is onward's own. Requires 150.
+  **LOCAL PROOF for both** (2026-12-13, `docs/drafts/150-track-intro-draft/run.sh`, PG 17, post-149 Moosii
+  schema dump): 150 applies with each of the three domain values, 012 on onward only, every refusal fires,
+  and both track-intro DB suites pass.
 
 - **148 — track intros: `track_intros`, `user_track_intro_seen`, three app functions, two CMS
   functions** — **APPLIED ON ALL THREE, 2026-12-13.** SHARED, identical on every project, onward

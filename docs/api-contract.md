@@ -420,6 +420,8 @@ type JobType =
   | 'generate_questionnaire'      // §2e
   | 'generate_track_content'      // §2f
   | 'generate_track_images'       // §2g
+  | 'generate_track_intro'        // §16
+  | 'generate_track_intros'       // §16
   | 'review_lesson'               // §2k
   | 'derive_facts'                // §8d (financial only)
   | 'seed_facts';                 // §8e (financial only, demo personas)
@@ -3552,6 +3554,8 @@ type JobType =
   | 'generate_questionnaire'    // §2e
   | 'generate_track_content'    // §2f
   | 'generate_track_images'     // §2g
+  | 'generate_track_intro'      // §16
+  | 'generate_track_intros'     // §16
   | 'review_lesson';            // §2k
 ```
 
@@ -5006,8 +5010,8 @@ it reads `due_onboarding_questions()`, which has already applied the limit. `use
 
 A **track intro** is a short parent-facing screen saying why a parent has a track and why it matters:
 one title and one markdown body per track, written and approved in the CMS. It is NOT
-`tracks.description`, which is an internal AI brief and is never shown to a parent. AI drafting is a
-later slice; today an admin writes the text.
+`tracks.description`, which is an internal AI brief and is never shown to a parent. An admin writes the
+text, or edits an AI first draft ("AI drafting" below).
 
 **The serving rule: a parent is only ever given an intro that is APPROVED, on a track that is NOT
 ARCHIVED, and that is in THEIR OWN active set.** All three are enforced inside `my_track_intros()`;
@@ -5032,7 +5036,7 @@ deleted).
 | `body` | markdown, 1–1500 characters |
 | `status` | `draft` (default) or `approved` |
 | `approved_by`, `approved_at` | both set exactly when `status = 'approved'`, by CHECK |
-| `generated_job_id` | provenance for the AI slice; always null today; no FK |
+| `generated_job_id` | the job that last drafted this intro, or null if none did; a later human edit does not clear it; no FK |
 | `created_at`, `updated_at`, `updated_by` | `updated_*` track the TEXT; approving does not move them |
 
 RLS on with one policy, SELECT for `is_admin()`. No client can write it.
@@ -5083,3 +5087,70 @@ POST /tracks/:id/intro/approve                  → 200 { intro }
 | 409 | `track_intro_missing` | approve with nothing saved |
 | 409 | `track_intro_already_approved` | approve twice |
 | 503 | `track_intros_not_available` | 148 or 149 is not applied on this project yet |
+
+### AI drafting — the code is live; the prompts (150, plus onward/012) are NOT APPLIED on any project
+
+**The AI only ever writes a DRAFT. Nothing it generates is approved automatically, by either job.** A
+person edits and approves it through the routes above.
+
+```
+POST /jobs { type: 'generate_track_intro',  input: { track_id, replace?: boolean } } → 202 { job_id }
+POST /jobs { type: 'generate_track_intros', input: {} }                              → 202 { job_id }
+```
+
+**Both need a signed-in admin's JWT.** The route writes `input.requested_by = { id, role }` from the
+token, discarding anything the client sent there, and that person is the actor on the draft and on any
+audit row. The `INTERNAL_API_KEY` caller names nobody: `403 track_intro_actor_required`, no job created.
+
+**What the model is given:** `track_name`, `tracks.description` as the brief (its instructions apply to
+the intro too), and up to 25 non-archived lesson titles in priority order.
+
+**The single job.** `jobs.result` is one of:
+
+```
+{ status: 'drafted', track_id, title, replaced, attempts, model, provenance_recorded }
+{ status: 'skipped_hold', track_id, reason }
+```
+
+- **`skipped_hold`** — the brief says not to generate content yet. The job SUCCEEDS and writes nothing.
+  A capitalised `HOLD` in the brief is caught in code, before any AI call; the model reports other
+  wordings. Check `result.status`: a succeeded job does not by itself mean a draft exists.
+- **`replace`** (default false) overwrites through `save_track_intro`: the intro goes back to `draft`, and
+  if it was approved an `unapprove` row is written, so parents stop seeing it.
+- `provenance_recorded: false` means the draft was saved but `generated_job_id` was not set.
+- An archived track is allowed here; only the batch leaves archived tracks out.
+
+It FAILS, with `jobs.error.message` starting with one of these codes:
+
+| code | when |
+|---|---|
+| `intro_exists` | there is an intro and `replace` is not true. Checked before the AI call, and again before saving |
+| `intro_changed` | with `replace`, someone edited the intro while the draft was being written. Nothing is replaced |
+| `invalid_draft` | two replies in a row were unusable (not JSON, or over the 80 / 1500 limits) |
+| `track_not_found` | no such track |
+| `track_intro_prompt_missing` | the prompt rows are not on this project |
+
+**The batch is FILL-MISSING ONLY.** It plans every non-archived track with no `track_intros` row and
+never replaces anything, so re-firing finishes a killed batch. Concurrency is `BATCH_CONCURRENCY`
+(default 2). One failure is recorded and the batch continues.
+
+```
+jobs.result = {
+  status: 'running' | 'succeeded' | 'completed_with_errors' | 'stopped',
+  total, done, failed, skipped_hold,
+  current_unit: string | null,        // "intro:<track_id>"
+  errors: [ { unit, message } ],
+  held:   [ { unit, reason } ],       // one per skipped_hold
+  stopped_remaining?: number          // only when stopped (POST /jobs/:id/stop)
+}
+```
+
+`done` counts drafts written, so `total = done + failed + skipped_hold` at the end. Held tracks have no
+row, so every run plans and reports them again.
+
+**Logging:** one `ai_generation_log` row per AI call, `operation = 'track_intro_generate'`,
+`related_entity_type = 'track'`, `correlation_id` = the job id (the batch's own id for its units).
+
+**The prompt** is the active `prompts` row of type `track_intro_draft`, then the `prompt_blocks` of type
+`track_intro`: `track_intro_voice_v1` (differs per domain) and `track_intro_rules_v1` (the same
+everywhere). A missing or inactive row fails the job before any AI call; there is no fallback text.
