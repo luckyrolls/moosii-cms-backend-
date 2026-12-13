@@ -4893,7 +4893,8 @@ the two new columns through the admin surface it already uses for `demographic_q
 
 **Migration 147 is DRAFT (pending apply) on all three projects.** It is REVIEW REQUIRED: it grants
 `EXECUTE` to `authenticated` on two new `SECURITY DEFINER` functions and it replaces
-`reset_test_account`. Until it is applied, both rpcs are `42883 function does not exist`.
+`reset_test_account`. Until it is applied, both rpcs are `42883 function does not exist`. The
+design-partner review (2026-12-13) added the **minimum gap** described below.
 
 **Answering is UNCHANGED.** The app writes `user_demographic_responses` and calls recompute exactly
 as signup does today. 147 adds no write path for answers and does not touch how an answer grants a
@@ -4904,7 +4905,7 @@ track (`user_demographic_responses` → `demographic_track_rules`, inside `user_
 | column | type | meaning |
 |---|---|---|
 | `ask_on_visit` | `integer NOT NULL DEFAULT 1`, CHECK `>= 1` | the visit this question is first due. `1` = at signup — the default, and what every pre-147 question is. `2, 3, …` = due from that visit. |
-| `is_required` | `boolean NOT NULL DEFAULT true` | `true` = stays due on **every** visit until answered, and the ask limit never applies. `false` = skippable; it returns next visit and stops after the limit. Required questions sort **before** skippable ones. |
+| `is_required` | `boolean NOT NULL DEFAULT true` | `true` = stays due on **every** visit until answered, and neither the ask limit nor the minimum gap applies. `false` = skippable; it returns on a later visit, no sooner than the gap allows, and stops after the limit. Required questions sort **before** skippable ones. |
 
 **Both defaults preserve today's behaviour exactly.** Note what `is_required` does NOT do: nothing in
 the database enforces that an answer exists, before or after 147. `user_demographic_responses` has no
@@ -4934,12 +4935,13 @@ ALL of these hold:
 | the visit has arrived | visit count `>= greatest(ask_on_visit, 2)`. **Nothing is ever due at visit 0 or 1** — visit 1 is the session signup happened in. An unanswered `ask_on_visit = 1` question therefore comes back from visit **2**. |
 | not already shown this visit | no `user_onboarding_asks` row, or its `last_shown_visit <` the current visit count. |
 | the limit | `is_required`, **OR** `shown_count <` `app_settings.onboarding_max_asks`. |
+| **the minimum gap** | `is_required`, **OR** it has never been shown, **OR** `now() - last_shown_at >=` `app_settings.onboarding_reask_min_hours`. **Hours, not calendar days** — a parent has no reliable local time zone here and a UTC day boundary is 7pm US Eastern. **Why it exists:** a visit is one `app_open` row and 146's rule merges only 30 minutes, so two opens 31 minutes apart are two visits; without a gap a parent using their phone normally could spend all three tries in about 90 minutes. `0` disables it and restores count-only behaviour. Comparison is `>=`, so exactly on the boundary it is due. |
 
 | property | behaviour |
 |---|---|
 | caller | `auth.uid()`, always; no user-id parameter. No signed-in caller raises `onboarding:no_user` (`28000`). |
 | EXECUTE | `authenticated` only — revoked from `PUBLIC` and `anon`, not granted to `service_role`. |
-| missing limit | `onboarding:limit_missing` (`22023`) if `app_settings.onboarding_max_asks` is absent. **No fallback number in code** — the same discipline as the grounding cap. |
+| missing setting | `onboarding:limit_missing` (`22023`) if `onboarding_max_asks` is absent, `onboarding:reask_gap_missing` (`22023`) if `onboarding_reask_min_hours` is. **No fallback number in code** — the same discipline as the grounding cap. A missing gap setting is NOT silently treated as "no gap". |
 
 ### `mark_onboarding_questions_shown(p_question_ids uuid[])` — record the asks
 
@@ -4952,28 +4954,37 @@ Called when the questions are **put on screen**, and for a **skip at signup**.
 
 | property | behaviour |
 |---|---|
-| what it records | one show on the current visit for each given question that is **active** and **unanswered** by the caller: inserts with `shown_count` 1, or increments it, setting `last_shown_visit` to the visit count. |
+| what it records | one show on the current visit for each given question that is **active** and **unanswered** by the caller: inserts with `shown_count` 1, or increments it, setting `last_shown_visit` to the visit count and **`last_shown_at` to server `now()` — stamped on every counted show, so the gap is measured from the latest ask, not the first**. |
 | same visit twice | if `last_shown_visit` already equals the visit count it **changes nothing and does not count the row**, so a screen that re-renders cannot burn a try. |
 | **it does NOT require the question to be due** | deliberately: a **"Skip" at signup happens at visit count 0**, when nothing is due by definition, and must still count as one try. |
 | ignored silently | unknown, inactive and already-answered ids — no error, and they are not counted in the return. Duplicate ids in the array collapse to one row per question. |
 | caller / EXECUTE | as above: `auth.uid()`, `authenticated` only, `onboarding:no_user` (`28000`) with no signed-in caller. |
 
-### The limit, and where it lives
+### The two settings, and where they live
 
-One global setting, **`app_settings.onboarding_max_asks`, default `3`**, behind its own named value
-CHECK (`app_settings_onboarding_positive`), read by **`onboarding_ask_limit()`** — `SECURITY
-DEFINER`, because `app_settings` is RLS-on with no policy and no client can read it. This is 113's
-arrangement for `followup_max_asks` (read by `activity_followup_limits()`), with one narrowing:
-`onboarding_ask_limit()` is **`EXECUTE service_role` only**, because no client needs the number —
-`due_onboarding_questions()` returns questions, not limits, and calls it as the owner.
+| key | default | CHECK | meaning |
+|---|---|---|---|
+| `onboarding_max_asks` | `3` | `app_settings_onboarding_positive` — positive integer | how many times a skippable question may be shown |
+| `onboarding_reask_min_hours` | `20` | `app_settings_onboarding_reask_valid` — **non-negative** integer | the minimum gap between asks of the same skippable question; `0` disables it |
 
-**It applies to SKIPPABLE questions only.** A required question is never withheld for having been
-shown too often.
+Two constraints rather than one because the second key allows **zero** and the first does not —
+exactly how 113 splits `app_settings_followup_positive` from `app_settings_followup_bonus_valid`.
+
+Both are read in ONE call by **`onboarding_ask_limits() RETURNS TABLE (max_asks integer,
+reask_min_hours integer)`** — `SECURITY DEFINER`, because `app_settings` is RLS-on with no policy and
+no client can read it. That is `activity_followup_limits()`'s exact shape (113), with one narrowing:
+it is **`EXECUTE service_role` only**, because no client needs the numbers — `due_onboarding_questions()`
+returns questions, not limits, and calls it as the owner. (113's grants `authenticated` as well,
+because its due *view* cross-joins it as the invoking client; there is no such view here.)
+
+**Both apply to SKIPPABLE questions only.** A required question is never withheld for having been
+shown too often, or too recently.
 
 ### `user_onboarding_asks` — the counter
 
 One row per `(user_id, question_id)`, primary key on that pair: `shown_count` (`>= 0`),
-`last_shown_visit` (`>= 0`), `created_at`, `updated_at`. **RLS on with NO policy, and `anon` and
+`last_shown_visit` (`>= 0`), **`last_shown_at timestamptz NOT NULL`** (server `now()`, what the gap
+is measured from), `created_at`, `updated_at` — 7 columns. **RLS on with NO policy, and `anon` and
 `authenticated` hold no table privilege** — written only by `mark_onboarding_questions_shown()`, the
 same posture as `user_activity_events` (146) and `symptom_detections` (144). The app never reads it;
 it reads `due_onboarding_questions()`, which has already applied the limit. `user_id` is an FK to

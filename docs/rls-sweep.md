@@ -200,9 +200,9 @@ CMS-direct list. Policies below are as measured; identical shape on all three pr
 
 | Object | Posture | Note |
 |---|---|---|
-| `user_onboarding_asks` | RLS on, **NO policy**; `REVOKE ALL` from PUBLIC / anon / authenticated; `service_role` only | written ONLY by `mark_onboarding_questions_shown()` (SECURITY DEFINER, EXECUTE authenticated). The same function-only posture as `user_activity_events` (146) and the classify audit tables. The app never reads it — it reads `due_onboarding_questions()`, which has already applied the limit |
+| `user_onboarding_asks` (7 cols) | RLS on, **NO policy**; `REVOKE ALL` from PUBLIC / anon / authenticated; `service_role` only | written ONLY by `mark_onboarding_questions_shown()` (SECURITY DEFINER, EXECUTE authenticated). The same function-only posture as `user_activity_events` (146) and the classify audit tables. The app never reads it — it reads `due_onboarding_questions()`, which has already applied the limit |
 | `due_onboarding_questions()` / `mark_onboarding_questions_shown(uuid[])` | SECURITY DEFINER, `search_path` pinned; EXECUTE **authenticated only** (revoked from PUBLIC and anon, not granted to service_role) | app-facing, called directly on Supabase — the 146 precedent, not 094's service-role default |
-| `onboarding_ask_limit()` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | reads `app_settings.onboarding_max_asks`, which is RLS-on with no policy. NARROWER than 113's `activity_followup_limits()` (authenticated + service_role) on purpose: no client needs the number |
+| `onboarding_ask_limits()` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | reads `onboarding_max_asks` AND `onboarding_reask_min_hours` in one call (`app_settings` is RLS-on with no policy) — `activity_followup_limits()`'s exact shape, NARROWER on purpose: no client needs the numbers, so `authenticated` is not granted as it is on 113's |
 
 ## `"user"` — column-level write grants (migration 112, both projects)
 

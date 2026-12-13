@@ -44,11 +44,11 @@ partner, 2026-12-11, with three changes) before the first apply — it grants `E
 `authenticated` on a new SECURITY DEFINER function AND replaces `reset_test_account` again, so it
 is still a function replacement and its md5 guard (one known prior body, identical on all three)
 is what made that safe. Types were regenerated after the Moosii apply (`gen:types` reads Moosii).
-**147 is DRAFT (pending apply) on ALL THREE — applied nowhere.** Dry-run clean on financial
-(2026-12-13) inside a transaction ending ROLLBACK, with 24 behaviour probes; it is REVIEW REQUIRED
-(two `EXECUTE authenticated` grants on new SECURITY DEFINER functions, and it replaces
-`reset_test_account` for the third time) and awaits the design-partner review and Mark's go.
-The high-water numbers below do NOT move until it is applied.
+**147 was REVIEWED AND APPROVED (design partner, 2026-12-13) WITH FOUR CHANGES** — a minimum
+re-ask gap in HOURS, which the draft report had flagged as the one thing worth changing. It is
+REVIEW REQUIRED (two `EXECUTE authenticated` grants on new SECURITY DEFINER functions, and it
+replaces `reset_test_account` for the third time). Re-dry-run clean on financial with 31 behaviour
+probes before the first apply.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2544,19 +2544,26 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   exists, before or after. (2) `user_onboarding_asks` — 6 columns, PK `(user_id, question_id)`, RLS
   on with NO policy, client privileges revoked, `user_id` FK to **`auth.users(id)`** and
   `question_id` to `demographic_questions(id)`, both ON DELETE CASCADE, two named CHECKs
-  (`shown_count >= 0`, `last_shown_visit >= 0`). No extra index: the PK is the only access path.
-  (3) `app_settings.onboarding_max_asks = '3'` behind its OWN named CHECK
-  (`app_settings_onboarding_positive`) — not a widening of 113's `app_settings_followup_positive`,
-  because the two limits must stay independently changeable — read by `onboarding_ask_limit()`
-  (`SECURITY DEFINER`, **`EXECUTE service_role` only**: narrower than 113's
-  `activity_followup_limits()`, because no client needs the number). (4)
+  (`shown_count >= 0`, `last_shown_visit >= 0`) and `last_shown_at timestamptz NOT NULL` (no CHECK:
+  it is always server `now()` from the function, never a parameter). No extra index: the PK is the
+  only access path.
+  (3) TWO settings — `onboarding_max_asks = '3'` behind `app_settings_onboarding_positive`
+  (positive integer) and `onboarding_reask_min_hours = '20'` behind
+  `app_settings_onboarding_reask_valid` (NON-negative: 0 disables the gap) — two constraints rather
+  than one because the second allows zero and the first does not, exactly how 113 splits
+  `app_settings_followup_positive` from `app_settings_followup_bonus_valid`; read in ONE call by
+  `onboarding_ask_limits() RETURNS TABLE (max_asks, reask_min_hours)` (`SECURITY DEFINER`,
+  **`EXECUTE service_role` only**: `activity_followup_limits()`'s exact shape, narrower because no
+  client needs the numbers). (4)
   `due_onboarding_questions() RETURNS TABLE (question_id uuid, is_required boolean)` — SECURITY
   DEFINER, `search_path = public, pg_temp`, caller from `auth.uid()` (`onboarding:no_user`, `28000`),
-  six due conditions, `ORDER BY is_required DESC, sort_order, id`, `EXECUTE authenticated` only; it
-  RAISES `onboarding:limit_missing` (`22023`) rather than falling back to a number in code.
+  SEVEN due conditions, `ORDER BY is_required DESC, sort_order, id`, `EXECUTE authenticated` only; it
+  RAISES `onboarding:limit_missing` / `onboarding:reask_gap_missing` (both `22023`) rather than
+  falling back to a number in code — a missing gap setting is NOT silently "no gap".
   (5) `mark_onboarding_questions_shown(uuid[]) RETURNS integer` — one `INSERT … ON CONFLICT DO UPDATE
   … WHERE last_shown_visit < EXCLUDED.last_shown_visit`, so a re-render in the same visit changes
-  nothing and is not counted; it does NOT require the question to be due, which is how a signup skip
+  nothing and is not counted; it stamps `last_shown_at = now()` on insert and on every counted
+  update, so the gap is measured from the LATEST ask; it does NOT require the question to be due, which is how a signup skip
   at visit count 0 is recorded. (6) `reset_test_account` gains ONE line
   (`['user_onboarding_asks','user_id']` in `v_activity`, covering BOTH depths), guarded on the EXACT
   md5 of 146's live body (`5e8f72b1effdd7f4f7a614886305fa56`, re-confirmed against `pg_proc` on
@@ -2594,8 +2601,24 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `onboarding_max_asks` row, `reset_test_account` still at `5e8f72b1…`, 0 demographic questions, 0
   activity rows, test account's `onboarding_complete` still `false`, and the only two
   `test_account_events` rows are 24 days and 2 days old. **Nothing was written.**
-  **NOT APPLIED. Each project needs its own go, in the order financial → onward → Moosii.** Types are
-  NOT regenerated (`gen:types` reads Moosii, which has no go yet).
+  **THE REVIEW'S FOUR CHANGES (2026-12-13), and nothing else:** (i) `last_shown_at timestamptz NOT
+  NULL` on `user_onboarding_asks` (6 → **7 columns**; the PRE-CHECK and VERIFY shape assertions moved
+  with it, and a 6-column copy is now explicitly refused as the pre-review draft). (ii) the second
+  setting `onboarding_reask_min_hours`, default **20**, non-negative, with its own CHECK. (iii) the
+  gap in the due rule: a SKIPPABLE question that HAS a counter row is due only once
+  `now() - last_shown_at >= that many hours` — required questions and never-shown questions are
+  unaffected, and `0` collapses it back to count-only. **HOURS, not calendar days:** there is no
+  reliable local time zone for a parent and a UTC day boundary is 7pm US Eastern, so "the next day"
+  would mean "this evening" for much of the audience (Mark, 2026-12-13). (iv) scratch-file check —
+  `.147_md5.tmp` was NEVER committed (the DRAFT commit `f37a171` holds exactly five files), so there
+  was nothing to remove and no `.gitignore` entry was needed.
+  **ACCESSOR SHAPE, as the review asked me to choose and say:** ONE function returning BOTH settings
+  (`onboarding_ask_limits()`), not two scalars — that is `activity_followup_limits()`'s shape, and
+  two scalars would mean two SECURITY DEFINER functions and two grants for one concept. The
+  pre-review scalar `onboarding_ask_limit()` is dropped by this file (`DROP FUNCTION IF EXISTS`,
+  defensive only — it was never applied) and VERIFY refuses to pass if it survives.
+  **The reset body is UNCHANGED by the revision:** still `7ce795a32d42c6b57727bef821f1f4f6`, asserted
+  after every edit.
 
 - **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **APPLIED ON
   ALL THREE, 2026-12-11** (three goes, in the order financial → onward → Moosii). REVIEWED AND

@@ -20,6 +20,13 @@
 --   * A skippable question can be dismissed ("Not now" later, "Skip" at signup); it returns on
 --     the next visit and stops being asked after a limit of tries. ONE global setting, default 3.
 --     A skip at signup counts as one try.
+--   * A MINIMUM GAP between asks of the same skippable question: onboarding_reask_min_hours,
+--     default 20, in HOURS (design-partner review + Mark, 2026-12-13). NOT calendar days: there is
+--     no reliable local time zone for a parent, and a UTC day boundary is 7pm US Eastern, so "the
+--     next day" would mean "this evening" for much of the audience. WHY IT EXISTS: a visit is one
+--     app_open row and 146's rule merges only 30 minutes, so two opens 31 minutes apart are two
+--     visits -- without a gap a parent using their phone normally could spend all three tries in
+--     about 90 minutes and never see the question again. 0 disables the gap (count-only).
 --   * A required question stays due on EVERY visit until answered; the limit never applies.
 --   * A VISIT is one app_open row in user_activity_events (146's 30-minute rule already merges
 --     repeats). Visit count = the caller's app_open rows. During signup it is 0.
@@ -36,8 +43,9 @@
 --   * 113 (user_activity_followups) for a backend-only per-user table written only by functions,
 --     and for where an ask LIMIT lives: an app_settings row + a key-scoped value CHECK + a
 --     SECURITY DEFINER accessor, because app_settings is RLS-on with no policy and no client can
---     read it. followup_max_asks = 2 is read by activity_followup_limits(); onboarding_max_asks
---     is read by onboarding_ask_limit() the same way.
+--     read it. followup_max_asks = 2 and followup_grace_days = 14 are read by
+--     activity_followup_limits() in ONE call; onboarding_max_asks and onboarding_reask_min_hours
+--     are read by onboarding_ask_limits() the same way.
 --   * 146 (user_activity_events) for RLS-on-no-policy + revoked client privileges + an
 --     `authenticated`-executable SECURITY DEFINER function the APP calls directly on Supabase,
 --     and for the exact-md5 reset guard.
@@ -57,11 +65,12 @@
 -- UNDO:
 --   DROP FUNCTION public.due_onboarding_questions();
 --   DROP FUNCTION public.mark_onboarding_questions_shown(uuid[]);
---   DROP FUNCTION public.onboarding_ask_limit();
+--   DROP FUNCTION public.onboarding_ask_limits();
 --   DROP TABLE public.user_onboarding_asks;
 --   ALTER TABLE public.demographic_questions DROP COLUMN ask_on_visit, DROP COLUMN is_required;
---   DELETE FROM public.app_settings WHERE key = 'onboarding_max_asks';
+--   DELETE FROM public.app_settings WHERE key IN ('onboarding_max_asks', 'onboarding_reask_min_hours');
 --   ALTER TABLE public.app_settings DROP CONSTRAINT app_settings_onboarding_positive;
+--   ALTER TABLE public.app_settings DROP CONSTRAINT app_settings_onboarding_reask_valid;
 --   -- and restore reset_test_account from migration 146 (the body in git is the prior version).
 -- ============================================================================
 
@@ -117,8 +126,8 @@ BEGIN
   IF to_regclass('public.user_onboarding_asks') IS NOT NULL THEN
     SELECT count(*) INTO v_cols FROM information_schema.columns
      WHERE table_schema = 'public' AND table_name = 'user_onboarding_asks';
-    IF v_cols <> 6 THEN
-      RAISE EXCEPTION '147 PRE-CHECK: user_onboarding_asks already exists with % columns, expected 6', v_cols;
+    IF v_cols <> 7 THEN
+      RAISE EXCEPTION '147 PRE-CHECK: user_onboarding_asks already exists with % columns, expected 7 -- a 6-column copy is the PRE-REVIEW draft of this file and must not be left in place', v_cols;
     END IF;
   END IF;
 
@@ -200,12 +209,17 @@ CREATE TABLE IF NOT EXISTS public.user_onboarding_asks (
   -- The visit on which this question was last shown. NOT NULL with no default: every writer
   -- supplies it from the live visit count, so there is no "unknown visit" state.
   last_shown_visit integer     NOT NULL,
+  -- WHEN it was last shown, for the minimum gap. NOT NULL with no default, like last_shown_visit:
+  -- every writer supplies server now(), so there is no "shown at an unknown time" state. The gap is
+  -- measured from THIS, not from created_at, so it moves with every counted show.
+  last_shown_at    timestamptz NOT NULL,
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
 
   CONSTRAINT user_onboarding_asks_pkey PRIMARY KEY (user_id, question_id),
   CONSTRAINT user_onboarding_asks_shown_count_valid      CHECK (shown_count >= 0),
   CONSTRAINT user_onboarding_asks_last_shown_visit_valid CHECK (last_shown_visit >= 0)
+  -- No CHECK on last_shown_at: it is always server now() from the function, never a parameter.
 );
 
 COMMENT ON TABLE public.user_onboarding_asks IS
@@ -219,6 +233,12 @@ COMMENT ON COLUMN public.user_onboarding_asks.shown_count IS
   'Times shown, including a "Skip" at signup (visit count 0), which counts as one try. Compared '
   'against app_settings.onboarding_max_asks for SKIPPABLE questions only; a required question is '
   'never withheld for having been shown too often.';
+COMMENT ON COLUMN public.user_onboarding_asks.last_shown_at IS
+  'SERVER timestamp of the last counted show. The MINIMUM GAP for a skippable question is measured '
+  'from here: due_onboarding_questions withholds it until now() - last_shown_at >= '
+  'app_settings.onboarding_reask_min_hours. Hours, not calendar days, because a parent has no '
+  'reliable local time zone here and a UTC day boundary is 7pm US Eastern. Required questions '
+  'ignore it, and so does a question that has never been shown.';
 COMMENT ON COLUMN public.user_onboarding_asks.last_shown_visit IS
   'The visit count at the last show. due_onboarding_questions excludes a question whose '
   'last_shown_visit equals the current visit count, which is what stops the same visit asking '
@@ -236,38 +256,57 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_onboarding_asks TO ser
 -- 113 put followup_max_asks / followup_grace_days in app_settings behind a key-scoped value CHECK
 -- and read them through a SECURITY DEFINER accessor, because app_settings is RLS-on with NO policy
 -- and no client can read it. This is the same arrangement for one key.
-INSERT INTO public.app_settings (key, value) VALUES ('onboarding_max_asks', '3')
+INSERT INTO public.app_settings (key, value) VALUES
+  ('onboarding_max_asks', '3'), ('onboarding_reask_min_hours', '20')
 ON CONFLICT (key) DO NOTHING;
 
 DO $s$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.app_settings'::regclass
                   AND conname = 'app_settings_onboarding_positive') THEN
     -- Its OWN named constraint rather than widening 113's app_settings_followup_positive: the two
-    -- limits are unrelated and must stay independently changeable.
+    -- families of limit are unrelated and must stay independently changeable.
     ALTER TABLE public.app_settings ADD CONSTRAINT app_settings_onboarding_positive
       CHECK (key <> 'onboarding_max_asks' OR value ~ '^[1-9][0-9]*$');
   END IF;
+  -- A SECOND constraint because this key allows ZERO (0 disables the gap) and the one above does
+  -- not. Exactly how 113 splits app_settings_followup_positive from app_settings_followup_bonus_valid.
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.app_settings'::regclass
+                  AND conname = 'app_settings_onboarding_reask_valid') THEN
+    ALTER TABLE public.app_settings ADD CONSTRAINT app_settings_onboarding_reask_valid
+      CHECK (key <> 'onboarding_reask_min_hours' OR value ~ '^(0|[1-9][0-9]*)$');
+  END IF;
 END $s$;
 
--- Scalar, because there is ONE setting and no view cross-joins it (113's returns a TABLE because
--- user_activity_followups_due CROSS JOINs it as the invoking client). Its only caller is
--- due_onboarding_questions() below, which runs as the owner -- so, per 094's rule, the client is
--- granted nothing here: EXECUTE is service_role only. That is narrower than
--- activity_followup_limits() (authenticated + service_role), and deliberately so: no client needs
--- to know the number, because the function returns questions, not limits.
-CREATE OR REPLACE FUNCTION public.onboarding_ask_limit()
- RETURNS integer
+-- THE ACCESSOR SHAPE, chosen now that there are TWO settings: ONE function returning BOTH, which is
+-- exactly activity_followup_limits() (113) -- `RETURNS TABLE (max_asks, grace_days)`, read in one
+-- call. The pre-review draft of this file had a scalar onboarding_ask_limit(), which only fitted
+-- while there was one setting; two scalars would mean two SECURITY DEFINER functions and two
+-- grants for one concept. It stays `EXECUTE service_role` only -- narrower than
+-- activity_followup_limits(), which also grants `authenticated` because its DUE VIEW cross-joins it
+-- as the invoking client. Here the only caller is due_onboarding_questions(), which runs as the
+-- owner, so per 094's rule the client is granted nothing: it asks for questions, not for limits.
+--
+-- The DROP is defensive only: the scalar never shipped (147 was applied nowhere before this
+-- revision), but if a pre-review copy of this file was ever run by hand, the stale function would
+-- otherwise sit there executable.
+DROP FUNCTION IF EXISTS public.onboarding_ask_limit();
+
+CREATE OR REPLACE FUNCTION public.onboarding_ask_limits()
+ RETURNS TABLE (max_asks integer, reask_min_hours integer)
  LANGUAGE sql STABLE SECURITY DEFINER
  SET search_path = public, pg_temp
 AS $lim$
-  SELECT value::int FROM public.app_settings WHERE key = 'onboarding_max_asks'
+  SELECT (SELECT value::int FROM public.app_settings WHERE key = 'onboarding_max_asks'),
+         (SELECT value::int FROM public.app_settings WHERE key = 'onboarding_reask_min_hours')
 $lim$;
-REVOKE ALL ON FUNCTION public.onboarding_ask_limit() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.onboarding_ask_limit() TO service_role;
-COMMENT ON FUNCTION public.onboarding_ask_limit() IS
-  'The one global delayed-onboarding ask limit (app_settings.onboarding_max_asks, default 3), read '
-  'the way 113 reads followup_max_asks: SECURITY DEFINER, because app_settings is RLS-on with no '
-  'policy. Applies to SKIPPABLE questions only. Migration 147.';
+REVOKE ALL ON FUNCTION public.onboarding_ask_limits() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.onboarding_ask_limits() TO service_role;
+COMMENT ON FUNCTION public.onboarding_ask_limits() IS
+  'The two global delayed-onboarding settings, read in one call the way 113 reads followup_max_asks '
+  '/ followup_grace_days: max_asks (app_settings.onboarding_max_asks, default 3) and '
+  'reask_min_hours (onboarding_reask_min_hours, default 20; 0 disables the gap). SECURITY DEFINER, '
+  'because app_settings is RLS-on with no policy. BOTH apply to SKIPPABLE questions only. '
+  'Migration 147.';
 
 -- ---- 4. the reader the app calls on every visit ---------------------------------------------
 -- The app calls it directly on Supabase:
@@ -284,6 +323,7 @@ DECLARE
   v_user     uuid;
   v_visits   integer;
   v_limit    integer;
+  v_hours    integer;
   v_complete boolean;
 BEGIN
   -- The caller is the token, never a parameter (invariant 7's spirit). `auth` is schema-qualified
@@ -311,12 +351,16 @@ BEGIN
     FROM public.user_activity_events e
    WHERE e.user_id = v_user AND e.event_type = 'app_open';
 
-  -- The limit must EXIST. No fallback number in code (CLAUDE.md, the grounding-cap rule): a
+  -- BOTH settings must EXIST. No fallback number in code (CLAUDE.md, the grounding-cap rule): a
   -- missing setting is a configuration fault that would otherwise silently stop every skippable
-  -- question from ever being asked again.
-  v_limit := public.onboarding_ask_limit();
+  -- question from ever being asked again (max_asks) or silently remove the gap (reask_min_hours).
+  SELECT l.max_asks, l.reask_min_hours INTO v_limit, v_hours FROM public.onboarding_ask_limits() l;
   IF v_limit IS NULL THEN
     RAISE EXCEPTION 'onboarding:limit_missing: app_settings.onboarding_max_asks is absent'
+      USING ERRCODE = '22023';
+  END IF;
+  IF v_hours IS NULL THEN
+    RAISE EXCEPTION 'onboarding:reask_gap_missing: app_settings.onboarding_reask_min_hours is absent'
       USING ERRCODE = '22023';
   END IF;
 
@@ -340,6 +384,13 @@ BEGIN
      AND (a.last_shown_visit IS NULL OR a.last_shown_visit < v_visits)
      -- The limit applies to SKIPPABLE questions only; a required one is due however often shown.
      AND (q.is_required OR coalesce(a.shown_count, 0) < v_limit)
+     -- THE MINIMUM GAP, skippable questions only, and only once there IS a counter row: a question
+     -- never shown is unaffected, and a required question ignores it entirely. With
+     -- reask_min_hours = 0 the comparison is `now() - last_shown_at >= interval '0'`, which is
+     -- always true, so the behaviour collapses back to count-only -- that is what 0 means.
+     AND (q.is_required
+          OR a.last_shown_at IS NULL
+          OR now() - a.last_shown_at >= make_interval(hours => v_hours))
    ORDER BY q.is_required DESC, q.sort_order, q.id;
 END
 $due$;
@@ -349,7 +400,8 @@ COMMENT ON FUNCTION public.due_onboarding_questions() IS
   'then sort_order -- show them in the order returned. A question is due when: onboarding is '
   'complete, the question is active and has an active answer, the caller has not answered it, the '
   'visit count (app_open rows, 146) >= greatest(ask_on_visit, 2), it was not already shown on this '
-  'visit, and it is required OR shown below onboarding_max_asks. Returns no rows (never an error) '
+  'visit, and it is required OR (shown below onboarding_max_asks AND either never shown or last '
+  'shown at least onboarding_reask_min_hours ago). Returns no rows (never an error) '
   'when onboarding is incomplete. SECURITY DEFINER because user_onboarding_asks and '
   'user_activity_events both have RLS on with no policy. Migration 147.';
 
@@ -391,8 +443,8 @@ BEGIN
   -- Duplicate ids in the array collapse here (one row per question), so ON CONFLICT never sees the
   -- same key twice in one statement.
   INSERT INTO public.user_onboarding_asks AS t
-    (user_id, question_id, shown_count, last_shown_visit)
-  SELECT v_user, q.id, 1, v_visits
+    (user_id, question_id, shown_count, last_shown_visit, last_shown_at)
+  SELECT v_user, q.id, 1, v_visits, now()
     FROM public.demographic_questions q
    WHERE q.id = ANY(p_question_ids)
      AND q.is_active
@@ -401,6 +453,8 @@ BEGIN
   ON CONFLICT ON CONSTRAINT user_onboarding_asks_pkey DO UPDATE
      SET shown_count      = t.shown_count + 1,
          last_shown_visit = EXCLUDED.last_shown_visit,
+         -- Stamped on EVERY counted show, so the gap is measured from the latest ask, not the first.
+         last_shown_at    = EXCLUDED.last_shown_at,
          updated_at       = now()
      -- ALREADY SHOWN ON THIS VISIT -> change nothing. The row is left exactly as it is and is NOT
      -- counted, so a screen that re-renders cannot inflate the count and burn a try.
@@ -414,8 +468,9 @@ $mark$;
 COMMENT ON FUNCTION public.mark_onboarding_questions_shown(uuid[]) IS
   'Record one show, on the current visit, for each given question that is ACTIVE and UNANSWERED by '
   'the CALLER (auth.uid()); returns how many rows were recorded. Inserts with shown_count 1 or '
-  'increments it, setting last_shown_visit to the caller''s app_open count; if last_shown_visit '
-  'already equals that count it changes nothing and does not count the row. It does NOT require '
+  'increments it, setting last_shown_visit to the caller''s app_open count and last_shown_at to '
+  'server now(); if last_shown_visit already equals that count it changes nothing and does not count '
+  'the row. It does NOT require '
   'the question to be due -- that is how a signup skip (visit count 0) is recorded. Unknown, '
   'inactive and already-answered ids are ignored silently. Migration 147.';
 
@@ -710,6 +765,7 @@ DECLARE
   v_off    bigint;
   v_asks   bigint;
   v_lim    int;
+  v_hrs    int;
   v_fn     text;
 BEGIN
   SELECT fresh INTO v_fresh FROM _m147_state;
@@ -750,7 +806,13 @@ BEGIN
   END IF;
   SELECT count(*) INTO v_n FROM information_schema.columns
    WHERE table_schema='public' AND table_name='user_onboarding_asks';
-  IF v_n <> 6 THEN RAISE EXCEPTION '147 VERIFY: user_onboarding_asks has % columns, expected 6', v_n; END IF;
+  IF v_n <> 7 THEN RAISE EXCEPTION '147 VERIFY: user_onboarding_asks has % columns, expected 7', v_n; END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                  WHERE table_schema='public' AND table_name='user_onboarding_asks'
+                    AND column_name='last_shown_at' AND data_type='timestamp with time zone'
+                    AND is_nullable='NO') THEN
+    RAISE EXCEPTION '147 VERIFY: user_onboarding_asks.last_shown_at is missing or not timestamptz NOT NULL -- the minimum gap has nothing to measure from';
+  END IF;
   EXECUTE 'SELECT count(*) FROM public.user_onboarding_asks' INTO v_asks;
 
   -- primary key on the PAIR, in that order
@@ -810,21 +872,35 @@ BEGIN
     RAISE EXCEPTION '147 VERIFY: client roles hold user_onboarding_asks privileges they must not: %', v_priv;
   END IF;
 
-  -- (c) the setting and its CHECK
+  -- (c) BOTH settings and BOTH CHECKs
   SELECT value::int INTO v_lim FROM public.app_settings WHERE key='onboarding_max_asks';
   IF v_lim IS NULL OR v_lim < 1 THEN
     RAISE EXCEPTION '147 VERIFY: app_settings.onboarding_max_asks is absent or not a positive integer';
+  END IF;
+  SELECT value::int INTO v_hrs FROM public.app_settings WHERE key='onboarding_reask_min_hours';
+  IF v_hrs IS NULL OR v_hrs < 0 THEN
+    RAISE EXCEPTION '147 VERIFY: app_settings.onboarding_reask_min_hours is absent or negative (0 is allowed and means no gap)';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.app_settings'::regclass
                   AND conname='app_settings_onboarding_positive' AND convalidated) THEN
     RAISE EXCEPTION '147 VERIFY: app_settings_onboarding_positive is missing or not validated';
   END IF;
-  IF public.onboarding_ask_limit() IS DISTINCT FROM v_lim THEN
-    RAISE EXCEPTION '147 VERIFY: onboarding_ask_limit() does not return the stored setting';
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.app_settings'::regclass
+                  AND conname='app_settings_onboarding_reask_valid' AND convalidated) THEN
+    RAISE EXCEPTION '147 VERIFY: app_settings_onboarding_reask_valid is missing or not validated';
+  END IF;
+  IF (SELECT l.max_asks FROM public.onboarding_ask_limits() l) IS DISTINCT FROM v_lim
+     OR (SELECT l.reask_min_hours FROM public.onboarding_ask_limits() l) IS DISTINCT FROM v_hrs THEN
+    RAISE EXCEPTION '147 VERIFY: onboarding_ask_limits() does not return the two stored settings';
+  END IF;
+  -- The pre-review scalar must not survive alongside the new accessor.
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE n.nspname='public' AND p.proname='onboarding_ask_limit') THEN
+    RAISE EXCEPTION '147 VERIFY: the pre-review onboarding_ask_limit() still exists -- it was replaced by onboarding_ask_limits()';
   END IF;
 
   -- (d) all three functions: exactly one each, SECURITY DEFINER, search_path pinned
-  FOREACH v_fn IN ARRAY ARRAY['onboarding_ask_limit','due_onboarding_questions','mark_onboarding_questions_shown'] LOOP
+  FOREACH v_fn IN ARRAY ARRAY['onboarding_ask_limits','due_onboarding_questions','mark_onboarding_questions_shown'] LOOP
     SELECT count(*) INTO v_n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
      WHERE n.nspname='public' AND p.proname=v_fn;
     IF v_n <> 1 THEN RAISE EXCEPTION '147 VERIFY: expected exactly 1 public.%, found %', v_fn, v_n; END IF;
@@ -861,12 +937,12 @@ BEGIN
      OR has_function_privilege('anon', 'public.mark_onboarding_questions_shown(uuid[])', 'EXECUTE') THEN
     RAISE EXCEPTION '147 VERIFY: anon CAN execute an onboarding function -- it must not';
   END IF;
-  IF has_function_privilege('authenticated', 'public.onboarding_ask_limit()', 'EXECUTE')
-     OR has_function_privilege('anon', 'public.onboarding_ask_limit()', 'EXECUTE') THEN
-    RAISE EXCEPTION '147 VERIFY: a client role can execute onboarding_ask_limit -- it is service_role only';
+  IF has_function_privilege('authenticated', 'public.onboarding_ask_limits()', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.onboarding_ask_limits()', 'EXECUTE') THEN
+    RAISE EXCEPTION '147 VERIFY: a client role can execute onboarding_ask_limits -- it is service_role only';
   END IF;
-  IF NOT has_function_privilege('service_role', 'public.onboarding_ask_limit()', 'EXECUTE') THEN
-    RAISE EXCEPTION '147 VERIFY: service_role cannot execute onboarding_ask_limit';
+  IF NOT has_function_privilege('service_role', 'public.onboarding_ask_limits()', 'EXECUTE') THEN
+    RAISE EXCEPTION '147 VERIFY: service_role cannot execute onboarding_ask_limits';
   END IF;
 
   -- (f) the reset function: new body exact, the new table is in v_activity, nothing else removed
@@ -900,10 +976,10 @@ BEGIN
     RAISE EXCEPTION '147 VERIFY: user_activity_events disappeared -- the visit count has no source';
   END IF;
 
-  RAISE NOTICE '147 VERIFY ok: demographic_questions has ask_on_visit (int NOT NULL DEFAULT 1, CHECK >= 1) and is_required (bool NOT NULL DEFAULT true); % question row(s), % of them off the defaults (%). user_onboarding_asks (6 cols, PK (user_id, question_id)) holds % row(s) (this file seeds none), RLS on with 0 policies, anon and authenticated hold NO table privilege, 2 named CHECKs validated, FKs to auth.users and demographic_questions both ON DELETE CASCADE and NONE to public."user". onboarding_max_asks = % behind app_settings_onboarding_positive, read by onboarding_ask_limit() (service_role only, no client). due_onboarding_questions() and mark_onboarding_questions_shown(uuid[]) are SECURITY DEFINER with search_path pinned, executable by authenticated and NOT by anon or PUBLIC. reset_test_account body md5 7ce795a32d42c6b57727bef821f1f4f6 (was 5e8f72b1effdd7f4f7a614886305fa56) and now clears user_onboarding_asks at BOTH depths via v_activity, with the 146 and classify subtrees untouched. user_activity_events now has a SECOND reader -- a COUNT of app_open rows, nothing else.',
+  RAISE NOTICE '147 VERIFY ok: demographic_questions has ask_on_visit (int NOT NULL DEFAULT 1, CHECK >= 1) and is_required (bool NOT NULL DEFAULT true); % question row(s), % of them off the defaults (%). user_onboarding_asks (7 cols incl. last_shown_at timestamptz NOT NULL, PK (user_id, question_id)) holds % row(s) (this file seeds none), RLS on with 0 policies, anon and authenticated hold NO table privilege, 2 named CHECKs validated, FKs to auth.users and demographic_questions both ON DELETE CASCADE and NONE to public."user". onboarding_max_asks = % and onboarding_reask_min_hours = % behind app_settings_onboarding_positive and app_settings_onboarding_reask_valid, read in ONE call by onboarding_ask_limits() (service_role only, no client; the pre-review scalar onboarding_ask_limit() is gone). due_onboarding_questions() and mark_onboarding_questions_shown(uuid[]) are SECURITY DEFINER with search_path pinned, executable by authenticated and NOT by anon or PUBLIC. reset_test_account body md5 7ce795a32d42c6b57727bef821f1f4f6 (was 5e8f72b1effdd7f4f7a614886305fa56) and now clears user_onboarding_asks at BOTH depths via v_activity, with the 146 and classify subtrees untouched. user_activity_events now has a SECOND reader -- a COUNT of app_open rows, nothing else.',
     v_q, v_off,
     CASE WHEN v_fresh THEN 'asserted zero: this run added the columns' ELSE 'reported only: re-run, the CMS may have set some' END,
-    v_asks, v_lim;
+    v_asks, v_lim, v_hrs;
 END
 $ver$;
 
