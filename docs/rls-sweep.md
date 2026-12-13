@@ -196,12 +196,12 @@ CMS-direct list. Policies below are as measured; identical shape on all three pr
 | `demographic_track_rules` | RLS on; `..._select_authenticated` SELECT `USING (true)`; `..._write_admin` ALL `is_admin()`. Anon nothing | **sanctioned CMS-direct write path.** The bare `answer_id` → `track_id` map; `track_id` is `ON DELETE RESTRICT` (038/040) |
 | `user_demographic_responses` | RLS on; SELECT own or `is_admin()`; **INSERT own** (`WITH CHECK (user_id = auth.uid())`); UPDATE own; `..._write_admin` ALL `is_super_admin()` | **sanctioned APP-direct write path** — this is how an answer is recorded, at signup and for a delayed ask alike (147 adds no new write path for answers). Note the own-row INSERT and UPDATE policies sit alongside the `is_super_admin()` ALL policy; policies OR together, so the narrow ones are what a parent actually uses |
 
-## Delayed onboarding ask counter (migration 147 — BUILT, NOT APPLIED)
+## Delayed onboarding ask counter (migration 147 — APPLIED ON FINANCIAL 2026-12-13; onward and Moosii pending)
 
 | Object | Posture | Note |
 |---|---|---|
 | `user_onboarding_asks` (7 cols) | RLS on, **NO policy**; `REVOKE ALL` from PUBLIC / anon / authenticated; `service_role` only | written ONLY by `mark_onboarding_questions_shown()` (SECURITY DEFINER, EXECUTE authenticated). The same function-only posture as `user_activity_events` (146) and the classify audit tables. The app never reads it — it reads `due_onboarding_questions()`, which has already applied the limit |
-| `due_onboarding_questions()` / `mark_onboarding_questions_shown(uuid[])` | SECURITY DEFINER, `search_path` pinned; EXECUTE **authenticated only** (revoked from PUBLIC and anon, not granted to service_role) | app-facing, called directly on Supabase — the 146 precedent, not 094's service-role default |
+| `due_onboarding_questions()` / `mark_onboarding_questions_shown(uuid[])` | SECURITY DEFINER, `search_path` pinned; EXECUTE granted to **authenticated**, revoked from **PUBLIC and anon**. `service_role` also holds it from Supabase's default privileges on new functions (not from a grant in 147, and the same is true of 146's `log_activity_event`) — harmless, since that credential bypasses RLS anyway | app-facing, called directly on Supabase — the 146 precedent, not 094's service-role default |
 | `onboarding_ask_limits()` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | reads `onboarding_max_asks` AND `onboarding_reask_min_hours` in one call (`app_settings` is RLS-on with no policy) — `activity_followup_limits()`'s exact shape, NARROWER on purpose: no client needs the numbers, so `authenticated` is not granted as it is on 113's |
 
 ## `"user"` — column-level write grants (migration 112, both projects)

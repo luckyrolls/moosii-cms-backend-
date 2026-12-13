@@ -4771,7 +4771,7 @@ suppressed.** The only suppression is the app-open rule below.
 | unknown ids | `lesson_id` / `questionnaire_id` are FKs, so an id that does not exist is `23503`. |
 | bad values | all raise `22023` with a named error: `activity_log:bad_event_type`, `activity_log:bad_platform`, `activity_log:bad_app_version`. The table CHECKs remain the authority; these names exist so the app gets a readable error instead of a raw `23514`. |
 | validation order | **arguments are validated BEFORE the 30-minute rule**, so a bad `p_platform` or `p_app_version` on an `app_open` inside the window still raises rather than returning a quiet `false`. |
-| EXECUTE | `authenticated` only — revoked from `PUBLIC` and `anon`, and **not granted to `service_role`** (the backend does not call it). |
+| EXECUTE | `authenticated` — granted explicitly; **revoked from `PUBLIC` and `anon`**. `service_role` ALSO holds EXECUTE, from Supabase's `ALTER DEFAULT PRIVILEGES` on new functions, not from any grant in migration 146 — measured on financial 2026-12-13 (`proacl` = `{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}`). It is harmless (the backend's own credential already bypasses RLS) and was not revoked. An earlier version of this line said service_role was not granted; that was wrong. |
 
 **It is a `SECURITY DEFINER` function because the table is not client-accessible at all:**
 `user_activity_events` has RLS **on with no policy**, and `anon` and `authenticated` hold no table
@@ -4885,16 +4885,17 @@ read in the first place. The backend reads it with its own service-role credenti
 RLS-on with no policy and **no new grant was added**.
 
 
-## 15. Delayed onboarding — BUILT, NOT APPLIED (migration 147; all three domains)
+## 15. Delayed onboarding — APPLIED ON FINANCIAL (migration 147; all three domains)
 
 Onboarding (demographic) questions that are asked **after** signup, on a later visit, on the home
 screen. Two app-facing **database calls**, like §14 — there is no backend route, and the CMS manages
 the two new columns through the admin surface it already uses for `demographic_questions`.
 
-**Migration 147 is DRAFT (pending apply) on all three projects.** It is REVIEW REQUIRED: it grants
-`EXECUTE` to `authenticated` on two new `SECURITY DEFINER` functions and it replaces
-`reset_test_account`. Until it is applied, both rpcs are `42883 function does not exist`. The
-design-partner review (2026-12-13) added the **minimum gap** described below.
+**Migration 147 is APPLIED ON FINANCIAL (2026-12-13); onward and Moosii each need their own go,
+and until theirs both rpcs are `42883 function does not exist` there.** It was REVIEW REQUIRED (it
+grants `EXECUTE` to `authenticated` on two new `SECURITY DEFINER` functions and it replaces
+`reset_test_account`); the design-partner review passed on 2026-12-13 with four changes, all of them
+in the applied file — the **minimum gap** below is the substantive one.
 
 **Answering is UNCHANGED.** The app writes `user_demographic_responses` and calls recompute exactly
 as signup does today. 147 adds no write path for answers and does not touch how an answer grants a
@@ -4940,7 +4941,7 @@ ALL of these hold:
 | property | behaviour |
 |---|---|
 | caller | `auth.uid()`, always; no user-id parameter. No signed-in caller raises `onboarding:no_user` (`28000`). |
-| EXECUTE | `authenticated` only — revoked from `PUBLIC` and `anon`, not granted to `service_role`. |
+| EXECUTE | `authenticated` granted explicitly; `PUBLIC` and `anon` revoked. `service_role` also holds it from Supabase's default privileges on new functions, as on 146's `log_activity_event` — harmless, and not revoked. |
 | missing setting | `onboarding:limit_missing` (`22023`) if `onboarding_max_asks` is absent, `onboarding:reask_gap_missing` (`22023`) if `onboarding_reask_min_hours` is. **No fallback number in code** — the same discipline as the grounding cap. A missing gap setting is NOT silently treated as "no gap". |
 
 ### `mark_onboarding_questions_shown(p_question_ids uuid[])` — record the asks
@@ -4958,7 +4959,7 @@ Called when the questions are **put on screen**, and for a **skip at signup**.
 | same visit twice | if `last_shown_visit` already equals the visit count it **changes nothing and does not count the row**, so a screen that re-renders cannot burn a try. |
 | **it does NOT require the question to be due** | deliberately: a **"Skip" at signup happens at visit count 0**, when nothing is due by definition, and must still count as one try. |
 | ignored silently | unknown, inactive and already-answered ids — no error, and they are not counted in the return. Duplicate ids in the array collapse to one row per question. |
-| caller / EXECUTE | as above: `auth.uid()`, `authenticated` only, `onboarding:no_user` (`28000`) with no signed-in caller. |
+| caller / EXECUTE | as above: `auth.uid()`, `onboarding:no_user` (`28000`) with no signed-in caller, `authenticated` granted and `PUBLIC`/`anon` revoked. |
 
 ### The two settings, and where they live
 
@@ -4973,9 +4974,11 @@ exactly how 113 splits `app_settings_followup_positive` from `app_settings_follo
 Both are read in ONE call by **`onboarding_ask_limits() RETURNS TABLE (max_asks integer,
 reask_min_hours integer)`** — `SECURITY DEFINER`, because `app_settings` is RLS-on with no policy and
 no client can read it. That is `activity_followup_limits()`'s exact shape (113), with one narrowing:
-it is **`EXECUTE service_role` only**, because no client needs the numbers — `due_onboarding_questions()`
-returns questions, not limits, and calls it as the owner. (113's grants `authenticated` as well,
-because its due *view* cross-joins it as the invoking client; there is no such view here.)
+**`anon` AND `authenticated` are both revoked**, leaving `service_role` only, because no client needs
+the numbers — `due_onboarding_questions()` returns questions, not limits, and calls it as the owner.
+(113's grants `authenticated` as well, because its due *view* cross-joins it as the invoking client;
+there is no such view here.) Measured after the financial apply: `proacl` =
+`{postgres=X/postgres,service_role=X/postgres}`.
 
 **Both apply to SKIPPABLE questions only.** A required question is never withheld for having been
 shown too often, or too recently.

@@ -22,7 +22,7 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-(Current APPLIED high-water, per project from 069: **financial 146 · onward 146 · Moosii 146** (main);
+(Current APPLIED high-water, per project from 069: **financial 147 · onward 146 · Moosii 146** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
@@ -48,7 +48,9 @@ is what made that safe. Types were regenerated after the Moosii apply (`gen:type
 re-ask gap in HOURS, which the draft report had flagged as the one thing worth changing. It is
 REVIEW REQUIRED (two `EXECUTE authenticated` grants on new SECURITY DEFINER functions, and it
 replaces `reset_test_account` for the third time). Re-dry-run clean on financial with 31 behaviour
-probes before the first apply.
+probes before the first apply, and **APPLIED ON FINANCIAL 2026-12-13 (Mark's go, financial only)** —
+onward and Moosii each need their own go, so the three projects are NOT level: financial 147,
+onward 146, Moosii 146.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2523,9 +2525,10 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   `symptom_detections` in the reset's `deleted` map, at both depths.
 
 - **147 — delayed onboarding: `ask_on_visit` / `is_required`, `user_onboarding_asks`,
-  `due_onboarding_questions()` + `mark_onboarding_questions_shown()`** — **DRAFT (pending apply),
-  APPLIED NOWHERE.** Dry-run clean on financial 2026-12-13 (whole file in a transaction ending
-  ROLLBACK, `psql exit 0`, wrote nothing — verified read-only afterwards). SHARED
+  `due_onboarding_questions()` + `mark_onboarding_questions_shown()`** — **APPLIED ON FINANCIAL,
+  2026-12-13** (Mark's go covered financial only; onward and Moosii pending). REVIEWED AND APPROVED
+  (design partner, 2026-12-13) WITH FOUR CHANGES, re-dry-run clean on financial before the apply.
+  SHARED
   (`moosii|financial|onward`) — **identical objects on all three, onward included, no per-domain
   branch.**
   **CLASS: *** REVIEW REQUIRED *** — two reasons: it GRANTS `EXECUTE` to `authenticated` on TWO new
@@ -2619,6 +2622,42 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   defensive only — it was never applied) and VERIFY refuses to pass if it survives.
   **The reset body is UNCHANGED by the revision:** still `7ce795a32d42c6b57727bef821f1f4f6`, asserted
   after every edit.
+  **APPLY RECORD — FINANCIAL, 2026-12-13** (from the committed file at `e288626`, working tree
+  confirmed identical to HEAD first; `psql exit 0`, `COMMIT`). Identity: `postgres`,
+  system_identifier **7678069749886157684**, PG **17.6**, `app_settings.domain = financial`.
+  Pre-state: `user_onboarding_asks` ABSENT, `reset_test_account` at `5e8f72b1…`.
+  PRE-CHECK: `147 PRE-CHECK ok: domain=financial, 146 present, onboarding_complete present;
+  demographic_questions columns being added by this run, user_onboarding_asks absent,
+  reset_test_account body is 146's known version (md5 5e8f72b1effdd7f4f7a614886305fa56)`.
+  VERIFY: `147 VERIFY ok: … user_onboarding_asks (7 cols incl. last_shown_at timestamptz NOT NULL,
+  PK (user_id, question_id)) holds 0 row(s) … onboarding_max_asks = 3 and onboarding_reask_min_hours
+  = 20 behind app_settings_onboarding_positive and app_settings_onboarding_reask_valid, read in ONE
+  call by onboarding_ask_limits() (service_role only, no client; the pre-review scalar
+  onboarding_ask_limit() is gone) … reset_test_account body md5 7ce795a32d42c6b57727bef821f1f4f6
+  (was 5e8f72b1effdd7f4f7a614886305fa56)`. One expected NOTICE on the way through:
+  `function public.onboarding_ask_limit() does not exist, skipping` — the defensive DROP.
+  **READ-ONLY POST-CHECK (financial, after the apply):** `user_onboarding_asks` 7 columns / 0 rows /
+  RLS on / **0 policies** / **0** client table privileges across anon × authenticated × 7 privileges;
+  PK `(user_id, question_id)`; FKs `user_id → auth.users` and `question_id → demographic_questions`,
+  both `confdeltype = c`; `last_shown_at` is `timestamp with time zone`, NOT NULL.
+  `demographic_questions`: `ask_on_visit` integer NOT NULL DEFAULT 1, `is_required` boolean NOT NULL
+  DEFAULT true, **0** rows off the defaults. Settings `onboarding_max_asks = 3`,
+  `onboarding_reask_min_hours = 20`; both new CHECKs present alongside the four pre-existing ones.
+  `onboarding_ask_limits()` returns `3 asks / 20 h`. All three functions SECURITY DEFINER;
+  `authenticated` yes / `anon` **no** on the two app-facing ones, `authenticated` **no** on the limit
+  reader; **0 PUBLIC EXECUTE acl entries** across all three. `reset_test_account` at
+  `7ce795a32d42c6b57727bef821f1f4f6` and names the new table in `v_activity`. Unchanged: `auth.users`
+  3, `public."user"` 3, `user_activity_events` 0, `demographic_questions` 0, `test_account_events` 2,
+  `distress_detections` 0.
+  **ONE DOC CORRECTION the post-check forced** (not a file change): `service_role` DOES hold EXECUTE
+  on the two app-facing functions — `proacl` is
+  `{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}` — from Supabase's
+  `ALTER DEFAULT PRIVILEGES` on new functions, not from any grant in this file. **146's
+  `log_activity_event` has carried the same ACL since it was applied**, so the contract's claim that
+  either was "not granted to service_role" was wrong in §14 and §15; both are now corrected. It is
+  harmless (that credential bypasses RLS anyway) and nothing was revoked.
+  **STILL PENDING: onward and Moosii, each on its own go, in that order.** Types are NOT regenerated
+  (`gen:types` reads Moosii, which has no go yet).
 
 - **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **APPLIED ON
   ALL THREE, 2026-12-11** (three goes, in the order financial → onward → Moosii). REVIEWED AND
