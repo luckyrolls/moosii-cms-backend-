@@ -4523,7 +4523,7 @@ three 2026-12-11.** It is a plain user-keyed entry in the function's `v_activity
 of the reset runs that array at `activity` depth AND at `full` depth, so one entry covers both.
 
 **`user_track_intro_seen` (migration 149) joins it the same way at BOTH depths, so `activity` is enough
-to be shown the track intros again — BUILT, NOT APPLIED.**
+to be shown the track intros again — APPLIED on financial 2026-12-13; onward and Moosii pending.**
 
 **`user_onboarding_asks` (migration 147) joins it the same way at BOTH depths — APPLIED on all three
 2026-12-13.**
@@ -5002,7 +5002,7 @@ it reads `due_onboarding_questions()`, which has already applied the limit. `use
 `auth.uid()`), `question_id` to `demographic_questions(id)`, both `ON DELETE CASCADE`. It counts
 **shows, never answers**. Cleared at BOTH reset depths — see §12.
 
-## 16. Track intros — BUILT, NOT APPLIED (migrations 148 + 149; all three domains)
+## 16. Track intros — APPLIED ON FINANCIAL ONLY, 2026-12-13 (migrations 148 + 149; onward and Moosii pending)
 
 A **track intro** is a short parent-facing screen saying why a parent has a track and why it matters:
 one title and one markdown body per track, written and approved in the CMS. It is NOT
