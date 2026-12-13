@@ -196,7 +196,7 @@ CMS-direct list. Policies below are as measured; identical shape on all three pr
 | `demographic_track_rules` | RLS on; `..._select_authenticated` SELECT `USING (true)`; `..._write_admin` ALL `is_admin()`. Anon nothing | **sanctioned CMS-direct write path.** The bare `answer_id` → `track_id` map; `track_id` is `ON DELETE RESTRICT` (038/040) |
 | `user_demographic_responses` | RLS on; SELECT own or `is_admin()`; **INSERT own** (`WITH CHECK (user_id = auth.uid())`); UPDATE own; `..._write_admin` ALL `is_super_admin()` | **sanctioned APP-direct write path** — this is how an answer is recorded, at signup and for a delayed ask alike (147 adds no new write path for answers). Note the own-row INSERT and UPDATE policies sit alongside the `is_super_admin()` ALL policy; policies OR together, so the narrow ones are what a parent actually uses |
 
-## Delayed onboarding ask counter (migration 147 — APPLIED ON FINANCIAL 2026-12-13; onward and Moosii pending)
+## Delayed onboarding ask counter (migration 147 — APPLIED ON ALL THREE, 2026-12-13)
 
 | Object | Posture | Note |
 |---|---|---|

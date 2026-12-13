@@ -1197,10 +1197,12 @@ export type Database = {
       };
       demographic_questions: {
         Row: {
+          ask_on_visit: number;
           created_at: string;
           help_text: string | null;
           id: string;
           is_active: boolean;
+          is_required: boolean;
           prompt_text: string;
           question_key: string;
           sort_order: number;
@@ -1208,20 +1210,24 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          ask_on_visit?: number;
           created_at?: string;
           help_text?: string | null;
           id?: string;
           is_active?: boolean;
+          is_required?: boolean;
           prompt_text: string;
           question_key: string;
           sort_order?: number;
           updated_at?: string | null;
         };
         Update: {
+          ask_on_visit?: number;
           created_at?: string;
           help_text?: string | null;
           id?: string;
           is_active?: boolean;
+          is_required?: boolean;
           prompt_text?: string;
           question_key?: string;
           sort_order?: number;
@@ -6027,6 +6033,45 @@ export type Database = {
           },
         ];
       };
+      user_onboarding_asks: {
+        Row: {
+          created_at: string;
+          last_shown_at: string;
+          last_shown_visit: number;
+          question_id: string;
+          shown_count: number;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          last_shown_at: string;
+          last_shown_visit: number;
+          question_id: string;
+          shown_count?: number;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          last_shown_at?: string;
+          last_shown_visit?: number;
+          question_id?: string;
+          shown_count?: number;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "user_onboarding_asks_question_id_fkey";
+            columns: ["question_id"];
+            isOneToOne: false;
+            referencedRelation: "demographic_questions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       user_questionnaire_progress: {
         Row: {
           complete: boolean | null;
@@ -7961,6 +8006,13 @@ export type Database = {
       };
       create_questionnaire_atom: { Args: { p_payload: Json }; Returns: Json };
       current_catalog_mode: { Args: Record<PropertyKey, never>; Returns: string };
+      due_onboarding_questions: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          is_required: boolean;
+          question_id: string;
+        }[];
+      };
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
       is_super_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
       lesson_publish_blocker: { Args: { p_lesson_id: string }; Returns: string };
@@ -7974,6 +8026,14 @@ export type Database = {
           p_questionnaire_id?: string;
         };
         Returns: boolean;
+      };
+      mark_onboarding_questions_shown: { Args: { p_question_ids: string[] }; Returns: number };
+      onboarding_ask_limits: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          max_asks: number;
+          reask_min_hours: number;
+        }[];
       };
       reader_lesson_visible: { Args: { p_lesson_id: string }; Returns: boolean };
       rebuild_user_mlp: { Args: { p_items: Json; p_user_id: string }; Returns: number };

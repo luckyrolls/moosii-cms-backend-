@@ -4885,17 +4885,19 @@ read in the first place. The backend reads it with its own service-role credenti
 RLS-on with no policy and **no new grant was added**.
 
 
-## 15. Delayed onboarding — APPLIED ON FINANCIAL (migration 147; all three domains)
+## 15. Delayed onboarding — APPLIED (migration 147; all three domains)
 
 Onboarding (demographic) questions that are asked **after** signup, on a later visit, on the home
 screen. Two app-facing **database calls**, like §14 — there is no backend route, and the CMS manages
 the two new columns through the admin surface it already uses for `demographic_questions`.
 
-**Migration 147 is APPLIED ON FINANCIAL (2026-12-13); onward and Moosii each need their own go,
-and until theirs both rpcs are `42883 function does not exist` there.** It was REVIEW REQUIRED (it
-grants `EXECUTE` to `authenticated` on two new `SECURITY DEFINER` functions and it replaces
-`reset_test_account`); the design-partner review passed on 2026-12-13 with four changes, all of them
-in the applied file — the **minimum gap** below is the substantive one.
+**Migration 147 is APPLIED ON ALL THREE (2026-12-13).** It was REVIEW REQUIRED (it grants `EXECUTE`
+to `authenticated` on two new `SECURITY DEFINER` functions and it replaces `reset_test_account`); the
+design-partner review passed on 2026-12-13 with four changes, all of them in the applied file — the
+**minimum gap** below is the substantive one. The columns, table, settings and all three functions
+are IDENTICAL on moosii, financial and onward — no per-domain branch, verified object by object on
+each. Both rpcs are live everywhere; nothing in this backend or the CMS calls them, so the app is the
+only caller.
 
 **Answering is UNCHANGED.** The app writes `user_demographic_responses` and calls recompute exactly
 as signup does today. 147 adds no write path for answers and does not touch how an answer grants a
