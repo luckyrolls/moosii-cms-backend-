@@ -4521,6 +4521,13 @@ would have survived a full reset.)
 three 2026-12-11.** It is a plain user-keyed entry in the function's `v_activity` array, and step 2
 of the reset runs that array at `activity` depth AND at `full` depth, so one entry covers both.
 
+**`user_onboarding_asks` (migration 147) joins it the same way at BOTH depths — BUILT, NOT APPLIED.**
+Another plain `v_activity` entry, so one line covers `activity` and `full`. Worth knowing how the two
+depths differ afterwards: `full` also clears `user_demographic_responses` and sets
+`onboarding_complete = false`, so `due_onboarding_questions()` returns nothing until the account
+completes signup again; `activity` clears the ask counters and the `app_open` rows together, taking
+the visit count back to 0, so nothing is due there either until the app has been opened twice.
+
 **Never touched at either depth.** `user_facts` where `source = 'seed'` (the demo outcome story),
 `demo_outcome_series` / `demo_outcome_aggregate`, identity and billing tables, the social tables,
 and this column denylist on `"user"`: `id`, `email`, `role`, `can_review_editorial`,
@@ -4732,7 +4739,7 @@ An append-only log of app opens and screen opens, **written** by the app **direc
 there is no backend write route for it. It exists so the product can answer "when was this person
 last here", which nothing in the schema could answer before (`docs/FINDINGS-activity-log.md`).
 
-**It has exactly ONE reader: §14a below.** No view, no report, and it is **not an MLP input**.
+**It has TWO readers: §14a below, and §15's `due_onboarding_questions()` / `mark_onboarding_questions_shown()` (migration 147), which COUNT the caller's `app_open` rows to get a visit number.** That is a count of opens and nothing else. No view, no report, and it is **not an MLP input** — and it still must never feed distress or symptom detection or any clinical inference.
 
 **Migration 146 is APPLIED ON ALL THREE (2026-12-11).** It was REVIEW REQUIRED (it grants
 `EXECUTE` to `authenticated` on a new `SECURITY DEFINER` function and it replaces
@@ -4778,6 +4785,8 @@ detection or any clinical inference** — it records that a screen was opened, n
 wrote. The table comment says so.
 
 **Reset.** `user_activity_events` is cleared at BOTH reset depths — see §12.
+
+**A visit, for §15, is one `app_open` row.** The 30-minute rule above is what makes that a count of sessions rather than of launches, so delayed onboarding inherits its de-duplication for free and adds no rule of its own.
 
 
 ### 14a. `GET /users/:user_id/activity` — the CMS Activity panel — DELIVERED (2026-12-11)
@@ -4874,3 +4883,100 @@ only readers of `user_activity_events`, and they must never be imported by, or f
 person wrote — migration 146's table comment says the same, and there is no free-text column to
 read in the first place. The backend reads it with its own service-role credentials; the table stays
 RLS-on with no policy and **no new grant was added**.
+
+
+## 15. Delayed onboarding — BUILT, NOT APPLIED (migration 147; all three domains)
+
+Onboarding (demographic) questions that are asked **after** signup, on a later visit, on the home
+screen. Two app-facing **database calls**, like §14 — there is no backend route, and the CMS manages
+the two new columns through the admin surface it already uses for `demographic_questions`.
+
+**Migration 147 is DRAFT (pending apply) on all three projects.** It is REVIEW REQUIRED: it grants
+`EXECUTE` to `authenticated` on two new `SECURITY DEFINER` functions and it replaces
+`reset_test_account`. Until it is applied, both rpcs are `42883 function does not exist`.
+
+**Answering is UNCHANGED.** The app writes `user_demographic_responses` and calls recompute exactly
+as signup does today. 147 adds no write path for answers and does not touch how an answer grants a
+track (`user_demographic_responses` → `demographic_track_rules`, inside `user_active_tracks_for_user`).
+
+### The two CMS-set columns on `demographic_questions`
+
+| column | type | meaning |
+|---|---|---|
+| `ask_on_visit` | `integer NOT NULL DEFAULT 1`, CHECK `>= 1` | the visit this question is first due. `1` = at signup — the default, and what every pre-147 question is. `2, 3, …` = due from that visit. |
+| `is_required` | `boolean NOT NULL DEFAULT true` | `true` = stays due on **every** visit until answered, and the ask limit never applies. `false` = skippable; it returns next visit and stops after the limit. Required questions sort **before** skippable ones. |
+
+**Both defaults preserve today's behaviour exactly.** Note what `is_required` does NOT do: nothing in
+the database enforces that an answer exists, before or after 147. `user_demographic_responses` has no
+completeness constraint and the track readers treat a missing answer as "no tracks from that
+question". The app forces an answer at signup; the column records that intent so a delayed ask can
+honour it.
+
+**A visit is one `app_open` row in `user_activity_events`** (§14). The visit count is the caller's
+`app_open` row count; during signup it is **0**. The 30-minute rule in `log_activity_event` already
+merges repeats, so this counts sessions, not launches.
+
+### `due_onboarding_questions()` — what to ask on this visit
+
+```
+supabase.rpc('due_onboarding_questions')
+  -> [{ question_id: uuid, is_required: boolean }, ...]
+```
+
+**Show the rows in the order returned: required first, then `sort_order`.** A question is due when
+ALL of these hold:
+
+| condition | detail |
+|---|---|
+| onboarding is complete | the caller's `public."user".onboarding_complete` is `true`. Otherwise the call returns **no rows — never an error**; a caller with no profile row at all returns no rows too. |
+| the question is askable | `is_active`, and it has at least one **active** `demographic_answers` row. |
+| not already answered | no `user_demographic_responses` row for this caller and question. The answer, not the ask counter, is what ends it for good. |
+| the visit has arrived | visit count `>= greatest(ask_on_visit, 2)`. **Nothing is ever due at visit 0 or 1** — visit 1 is the session signup happened in. An unanswered `ask_on_visit = 1` question therefore comes back from visit **2**. |
+| not already shown this visit | no `user_onboarding_asks` row, or its `last_shown_visit <` the current visit count. |
+| the limit | `is_required`, **OR** `shown_count <` `app_settings.onboarding_max_asks`. |
+
+| property | behaviour |
+|---|---|
+| caller | `auth.uid()`, always; no user-id parameter. No signed-in caller raises `onboarding:no_user` (`28000`). |
+| EXECUTE | `authenticated` only — revoked from `PUBLIC` and `anon`, not granted to `service_role`. |
+| missing limit | `onboarding:limit_missing` (`22023`) if `app_settings.onboarding_max_asks` is absent. **No fallback number in code** — the same discipline as the grounding cap. |
+
+### `mark_onboarding_questions_shown(p_question_ids uuid[])` — record the asks
+
+```
+supabase.rpc('mark_onboarding_questions_shown', { p_question_ids: [uuid, ...] })
+  -> integer   // how many rows were recorded
+```
+
+Called when the questions are **put on screen**, and for a **skip at signup**.
+
+| property | behaviour |
+|---|---|
+| what it records | one show on the current visit for each given question that is **active** and **unanswered** by the caller: inserts with `shown_count` 1, or increments it, setting `last_shown_visit` to the visit count. |
+| same visit twice | if `last_shown_visit` already equals the visit count it **changes nothing and does not count the row**, so a screen that re-renders cannot burn a try. |
+| **it does NOT require the question to be due** | deliberately: a **"Skip" at signup happens at visit count 0**, when nothing is due by definition, and must still count as one try. |
+| ignored silently | unknown, inactive and already-answered ids — no error, and they are not counted in the return. Duplicate ids in the array collapse to one row per question. |
+| caller / EXECUTE | as above: `auth.uid()`, `authenticated` only, `onboarding:no_user` (`28000`) with no signed-in caller. |
+
+### The limit, and where it lives
+
+One global setting, **`app_settings.onboarding_max_asks`, default `3`**, behind its own named value
+CHECK (`app_settings_onboarding_positive`), read by **`onboarding_ask_limit()`** — `SECURITY
+DEFINER`, because `app_settings` is RLS-on with no policy and no client can read it. This is 113's
+arrangement for `followup_max_asks` (read by `activity_followup_limits()`), with one narrowing:
+`onboarding_ask_limit()` is **`EXECUTE service_role` only**, because no client needs the number —
+`due_onboarding_questions()` returns questions, not limits, and calls it as the owner.
+
+**It applies to SKIPPABLE questions only.** A required question is never withheld for having been
+shown too often.
+
+### `user_onboarding_asks` — the counter
+
+One row per `(user_id, question_id)`, primary key on that pair: `shown_count` (`>= 0`),
+`last_shown_visit` (`>= 0`), `created_at`, `updated_at`. **RLS on with NO policy, and `anon` and
+`authenticated` hold no table privilege** — written only by `mark_onboarding_questions_shown()`, the
+same posture as `user_activity_events` (146) and `symptom_detections` (144). The app never reads it;
+it reads `due_onboarding_questions()`, which has already applied the limit. `user_id` is an FK to
+**`auth.users(id)`** (the house convention — a parent with no profile row is still a real
+`auth.uid()`), `question_id` to `demographic_questions(id)`, both `ON DELETE CASCADE`. It counts
+**shows, never answers**. Cleared at BOTH reset depths — see §12.

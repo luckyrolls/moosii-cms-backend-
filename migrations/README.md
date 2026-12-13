@@ -44,6 +44,11 @@ partner, 2026-12-11, with three changes) before the first apply — it grants `E
 `authenticated` on a new SECURITY DEFINER function AND replaces `reset_test_account` again, so it
 is still a function replacement and its md5 guard (one known prior body, identical on all three)
 is what made that safe. Types were regenerated after the Moosii apply (`gen:types` reads Moosii).
+**147 is DRAFT (pending apply) on ALL THREE — applied nowhere.** Dry-run clean on financial
+(2026-12-13) inside a transaction ending ROLLBACK, with 24 behaviour probes; it is REVIEW REQUIRED
+(two `EXECUTE authenticated` grants on new SECURITY DEFINER functions, and it replaces
+`reset_test_account` for the third time) and awaits the design-partner review and Mark's go.
+The high-water numbers below do NOT move until it is applied.
 Prompt track: **financial 0010 · Moosii 0012** — ⚠ the prompt track DIVERGES: **0009, 0011 and
 0012 are Moosii-only** and **0010 is financial-only** (two check-in prompts, one per project; plus
 the Moosii-only lesson-titles prompt and its re-keying — see their entries). Both projects are
@@ -2516,6 +2521,81 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   and the VERIFY notice above came back verbatim, differing only in the domain. Post-check on each:
   body md5 **`6f18457ca39086c8466441d995c25166`**. All three projects now report
   `symptom_detections` in the reset's `deleted` map, at both depths.
+
+- **147 — delayed onboarding: `ask_on_visit` / `is_required`, `user_onboarding_asks`,
+  `due_onboarding_questions()` + `mark_onboarding_questions_shown()`** — **DRAFT (pending apply),
+  APPLIED NOWHERE.** Dry-run clean on financial 2026-12-13 (whole file in a transaction ending
+  ROLLBACK, `psql exit 0`, wrote nothing — verified read-only afterwards). SHARED
+  (`moosii|financial|onward`) — **identical objects on all three, onward included, no per-domain
+  branch.**
+  **CLASS: *** REVIEW REQUIRED *** — two reasons: it GRANTS `EXECUTE` to `authenticated` on TWO new
+  SECURITY DEFINER functions, and it REPLACES `public.reset_test_account` (the third time: 145, 146,
+  now 147).**
+  **WHY** (backlog, via Mark's brief 2026-12-13): each onboarding question gets an "Ask on visit"
+  number in the CMS; on a new visit the app asks the database which questions are due and shows them
+  on the home screen. Mark's rules, settled in that brief: required vs skippable per question;
+  required first then `sort_order`; a skippable question returns next visit and stops after ONE
+  global limit (default 3) with a signup skip counting as one try; a required question stays due on
+  every visit until answered; **a visit is one `app_open` row in `user_activity_events` (146)**, so
+  the visit count is 0 during signup.
+  **WHAT:** (1) two columns on `demographic_questions` — `ask_on_visit integer NOT NULL DEFAULT 1`
+  with `CHECK (>= 1)`, and `is_required boolean NOT NULL DEFAULT true`; **both defaults preserve
+  pre-147 behaviour exactly**, and the file states that the database does NOT enforce that an answer
+  exists, before or after. (2) `user_onboarding_asks` — 6 columns, PK `(user_id, question_id)`, RLS
+  on with NO policy, client privileges revoked, `user_id` FK to **`auth.users(id)`** and
+  `question_id` to `demographic_questions(id)`, both ON DELETE CASCADE, two named CHECKs
+  (`shown_count >= 0`, `last_shown_visit >= 0`). No extra index: the PK is the only access path.
+  (3) `app_settings.onboarding_max_asks = '3'` behind its OWN named CHECK
+  (`app_settings_onboarding_positive`) — not a widening of 113's `app_settings_followup_positive`,
+  because the two limits must stay independently changeable — read by `onboarding_ask_limit()`
+  (`SECURITY DEFINER`, **`EXECUTE service_role` only**: narrower than 113's
+  `activity_followup_limits()`, because no client needs the number). (4)
+  `due_onboarding_questions() RETURNS TABLE (question_id uuid, is_required boolean)` — SECURITY
+  DEFINER, `search_path = public, pg_temp`, caller from `auth.uid()` (`onboarding:no_user`, `28000`),
+  six due conditions, `ORDER BY is_required DESC, sort_order, id`, `EXECUTE authenticated` only; it
+  RAISES `onboarding:limit_missing` (`22023`) rather than falling back to a number in code.
+  (5) `mark_onboarding_questions_shown(uuid[]) RETURNS integer` — one `INSERT … ON CONFLICT DO UPDATE
+  … WHERE last_shown_visit < EXCLUDED.last_shown_visit`, so a re-render in the same visit changes
+  nothing and is not counted; it does NOT require the question to be due, which is how a signup skip
+  at visit count 0 is recorded. (6) `reset_test_account` gains ONE line
+  (`['user_onboarding_asks','user_id']` in `v_activity`, covering BOTH depths), guarded on the EXACT
+  md5 of 146's live body (`5e8f72b1effdd7f4f7a614886305fa56`, re-confirmed against `pg_proc` on
+  financial 2026-12-13) and producing **`7ce795a32d42c6b57727bef821f1f4f6`**. The embedded body was
+  built FROM 146's committed section text, not re-typed, and both md5s were computed twice by
+  independent routes. (7) `user_activity_events`'s table COMMENT is rewritten: it now has a SECOND
+  reader, and the prohibition (never distress/symptom detection, never an MLP input) is restated.
+  **PRE-CHECK** accepts `financial | onward | moosii` (lowercase, as stored), requires 146 and
+  `public."user".onboarding_complete` to be present, asserts the shape of a half-made table, and
+  records in a `ON COMMIT DROP` temp table whether THIS run is the one adding the columns — so
+  VERIFY's "every existing row reads `ask_on_visit = 1` / `is_required = true`" is **asserted on the
+  first run and reported-only on a re-run**, the same lesson as 146's VERIFY row count.
+  **DRY-RUN NOTICES (financial 2026-12-13, rolled back):** `147 PRE-CHECK ok: domain=financial, 146
+  present, onboarding_complete present; demographic_questions columns being added by this run,
+  user_onboarding_asks absent, reset_test_account body is 146's known version (md5
+  5e8f72b1effdd7f4f7a614886305fa56)` → `147 VERIFY ok: … user_onboarding_asks (6 cols, PK (user_id,
+  question_id)) holds 0 row(s) (this file seeds none), RLS on with 0 policies … onboarding_max_asks =
+  3 … reset_test_account body md5 7ce795a32d42c6b57727bef821f1f4f6 (was
+  5e8f72b1effdd7f4f7a614886305fa56) …`.
+  **PROBES, all passing** (same transaction, same ROLLBACK, on the EXISTING financial test account —
+  no `auth.users` or `public."user"` row was created or deleted): nothing due at visit 0 or 1; at
+  visit 2 `probe_req! > probe_ans! > probe_skip? > probe_v1?` — required before skippable even though
+  the skippable one has the lower `sort_order`, and an unanswered `ask_on_visit = 1` question is in
+  the list; still due at visit 3 when never shown; marking 4 ids records 4 and the same visit then
+  has nothing due; marking again in the same visit records 0 and leaves `shown_count` at 1; due again
+  at visit 4; at `shown_count = 3` the two skippable questions drop out and both required ones remain;
+  an answered question disappears; marking [answered, inactive, unknown] records 0, leaves the
+  answered question's pre-existing row untouched and writes nothing for the inactive one; onboarding
+  incomplete returns no rows (never an error); a signup skip at visit 0 records `shown_count 1 /
+  last_shown_visit 0` and the question is due again at visit 2; both reset depths clear 4 rows and
+  report 4 in the `deleted` map; no signed-in caller is `28000 onboarding:no_user` on both functions;
+  the `anon` ROLE is refused `42501` on both functions, on `onboarding_ask_limit()` and on the table
+  itself; the `authenticated` ROLE can call the functions but holds no privilege on the table.
+  **Post-rollback read-only check:** table ABSENT, 0 new columns, 0 new functions, no
+  `onboarding_max_asks` row, `reset_test_account` still at `5e8f72b1…`, 0 demographic questions, 0
+  activity rows, test account's `onboarding_complete` still `false`, and the only two
+  `test_account_events` rows are 24 days and 2 days old. **Nothing was written.**
+  **NOT APPLIED. Each project needs its own go, in the order financial → onward → Moosii.** Types are
+  NOT regenerated (`gen:types` reads Moosii, which has no go yet).
 
 - **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **APPLIED ON
   ALL THREE, 2026-12-11** (three goes, in the order financial → onward → Moosii). REVIEWED AND

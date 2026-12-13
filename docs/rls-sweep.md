@@ -183,6 +183,27 @@ touch it; that is a separate decision. Likewise `GET /tones` still lists segment
 | `user_activity_followups` | RLS on; `uaf_sel`: own `user_id` or `is_admin()` (authenticated); no client INSERT / UPDATE / DELETE; anon nothing | written only by the backend's SQL functions |
 | `user_activity_followups_due` (view) | `security_invoker`; authenticated + service_role SELECT; anon nothing | reads `activity_followup_limits()` (SECURITY DEFINER, returns only max asks + grace days, because `app_settings` has RLS and no policy) |
 
+## Demographic config + responses — the onboarding questions (audited 2026-12-12, measured on financial)
+
+**These four tables had NO entry in this document until 2026-12-12**, which is how the gap was found:
+the CMS writes the three config tables DIRECTLY under `is_admin()`, so they belong in the sanctioned
+CMS-direct list. Policies below are as measured; identical shape on all three projects.
+
+| Table | Posture | Note |
+|---|---|---|
+| `demographic_questions` | RLS on; `demographic_questions_select_authenticated` SELECT `USING (true)` TO authenticated; `demographic_questions_write_admin` ALL `is_admin()` both ways. Anon nothing | **sanctioned CMS-direct write path.** The app reads it to render onboarding. Read by four objects, all joining `dq.id` with `dq.is_active = true` and selecting named columns only (never `SELECT *`): the views `user_active_tracks` / `user_active_tracks_with_reason` and the functions `user_active_tracks_for_user` (037/074) / `user_track_reasons_for_user` (119). **Deactivating a question silently withdraws the tracks its answers granted**, because the grant is a read-time join on `is_active` — not audited (see `docs/FINDINGS-activity-log.md`) |
+| `demographic_answers` | RLS on; `..._select_authenticated` SELECT `USING (true)`; `..._write_admin` ALL `is_admin()`. Anon nothing | **sanctioned CMS-direct write path.** `due_onboarding_questions()` (147) requires at least one ACTIVE answer before a question can be shown |
+| `demographic_track_rules` | RLS on; `..._select_authenticated` SELECT `USING (true)`; `..._write_admin` ALL `is_admin()`. Anon nothing | **sanctioned CMS-direct write path.** The bare `answer_id` → `track_id` map; `track_id` is `ON DELETE RESTRICT` (038/040) |
+| `user_demographic_responses` | RLS on; SELECT own or `is_admin()`; **INSERT own** (`WITH CHECK (user_id = auth.uid())`); UPDATE own; `..._write_admin` ALL `is_super_admin()` | **sanctioned APP-direct write path** — this is how an answer is recorded, at signup and for a delayed ask alike (147 adds no new write path for answers). Note the own-row INSERT and UPDATE policies sit alongside the `is_super_admin()` ALL policy; policies OR together, so the narrow ones are what a parent actually uses |
+
+## Delayed onboarding ask counter (migration 147 — BUILT, NOT APPLIED)
+
+| Object | Posture | Note |
+|---|---|---|
+| `user_onboarding_asks` | RLS on, **NO policy**; `REVOKE ALL` from PUBLIC / anon / authenticated; `service_role` only | written ONLY by `mark_onboarding_questions_shown()` (SECURITY DEFINER, EXECUTE authenticated). The same function-only posture as `user_activity_events` (146) and the classify audit tables. The app never reads it — it reads `due_onboarding_questions()`, which has already applied the limit |
+| `due_onboarding_questions()` / `mark_onboarding_questions_shown(uuid[])` | SECURITY DEFINER, `search_path` pinned; EXECUTE **authenticated only** (revoked from PUBLIC and anon, not granted to service_role) | app-facing, called directly on Supabase — the 146 precedent, not 094's service-role default |
+| `onboarding_ask_limit()` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | reads `app_settings.onboarding_max_asks`, which is RLS-on with no policy. NARROWER than 113's `activity_followup_limits()` (authenticated + service_role) on purpose: no client needs the number |
+
 ## `"user"` — column-level write grants (migration 112, both projects)
 
 RLS (`user_self_update` / `user_self_insert`, own row) was the only limit on what a signed-in user could write to their
