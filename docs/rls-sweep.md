@@ -204,7 +204,7 @@ CMS-direct list. Policies below are as measured; identical shape on all three pr
 | `due_onboarding_questions()` / `mark_onboarding_questions_shown(uuid[])` | SECURITY DEFINER, `search_path` pinned; EXECUTE granted to **authenticated**, revoked from **PUBLIC and anon**. `service_role` also holds it from Supabase's default privileges on new functions (not from a grant in 147, and the same is true of 146's `log_activity_event`) — harmless, since that credential bypasses RLS anyway | app-facing, called directly on Supabase — the 146 precedent, not 094's service-role default |
 | `onboarding_ask_limits()` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | reads `onboarding_max_asks` AND `onboarding_reask_min_hours` in one call (`app_settings` is RLS-on with no policy) — `activity_followup_limits()`'s exact shape, NARROWER on purpose: no client needs the numbers, so `authenticated` is not granted as it is on 113's |
 
-## Track intros (migrations 148 + 149 — APPLIED ON FINANCIAL ONLY, 2026-12-13)
+## Track intros (migrations 148 + 149 — APPLIED ON ALL THREE, 2026-12-13)
 
 | Object | Posture | Note |
 |---|---|---|

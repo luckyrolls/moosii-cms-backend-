@@ -4936,6 +4936,61 @@ export type Database = {
         };
         Relationships: [];
       };
+      track_intros: {
+        Row: {
+          approved_at: string | null;
+          approved_by: string | null;
+          body: string;
+          created_at: string;
+          generated_job_id: string | null;
+          status: string;
+          title: string;
+          track_id: string;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          approved_at?: string | null;
+          approved_by?: string | null;
+          body: string;
+          created_at?: string;
+          generated_job_id?: string | null;
+          status?: string;
+          title: string;
+          track_id: string;
+          updated_at?: string;
+          updated_by?: string | null;
+        };
+        Update: {
+          approved_at?: string | null;
+          approved_by?: string | null;
+          body?: string;
+          created_at?: string;
+          generated_job_id?: string | null;
+          status?: string;
+          title?: string;
+          track_id?: string;
+          updated_at?: string;
+          updated_by?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "track_intros_track_id_fkey";
+            columns: ["track_id"];
+            isOneToOne: true;
+            referencedRelation: "tracks";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "track_intros_track_id_fkey";
+            columns: ["track_id"];
+            isOneToOne: true;
+            referencedRelation: "v_lesson_details";
+            referencedColumns: ["track_id"];
+          },
+        ];
+      };
       track_tag_map: {
         Row: {
           created_at: string;
@@ -6459,6 +6514,61 @@ export type Database = {
           user_id?: string;
         };
         Relationships: [];
+      };
+      user_track_intro_seen: {
+        Row: {
+          seen_at: string;
+          track_id: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          seen_at?: string;
+          track_id: string;
+          user_id: string;
+        };
+        Update: {
+          seen_at?: string;
+          track_id?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "user_track_intro_seen_track_id_fkey";
+            columns: ["track_id"];
+            isOneToOne: false;
+            referencedRelation: "tracks";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "user_track_intro_seen_track_id_fkey";
+            columns: ["track_id"];
+            isOneToOne: false;
+            referencedRelation: "v_lesson_details";
+            referencedColumns: ["track_id"];
+          },
+          {
+            foreignKeyName: "user_track_intro_seen_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "suggested_groups";
+            referencedColumns: ["user_id"];
+          },
+          {
+            foreignKeyName: "user_track_intro_seen_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "user";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "user_track_intro_seen_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "user_mlp_data";
+            referencedColumns: ["user_id"];
+          },
+        ];
       };
       user_track_weights: {
         Row: {
@@ -7994,6 +8104,27 @@ export type Database = {
         Args: { p_approved_by: string; p_images: Json; p_seg_id: string };
         Returns: Json;
       };
+      approve_track_intro: {
+        Args: { p_actor_id: string; p_actor_role: string; p_track_id: string };
+        Returns: {
+          approved_at: string | null;
+          approved_by: string | null;
+          body: string;
+          created_at: string;
+          generated_job_id: string | null;
+          status: string;
+          title: string;
+          track_id: string;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        SetofOptions: {
+          from: "*";
+          to: "track_intros";
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       assert_no_cross_group_links: { Args: Record<PropertyKey, never>; Returns: undefined };
       create_lessons_with_segments: {
         Args: { p_lessons: Json };
@@ -8028,6 +8159,18 @@ export type Database = {
         Returns: boolean;
       };
       mark_onboarding_questions_shown: { Args: { p_question_ids: string[] }; Returns: number };
+      mark_track_intro_seen: { Args: { p_track_id: string }; Returns: undefined };
+      my_active_track_ids: { Args: Record<PropertyKey, never>; Returns: string[] };
+      my_track_intros: {
+        Args: { p_track_ids?: string[] };
+        Returns: {
+          body: string;
+          seen: boolean;
+          title: string;
+          track_id: string;
+          track_name: string;
+        }[];
+      };
       onboarding_ask_limits: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -8048,6 +8191,33 @@ export type Database = {
         Returns: Json;
       };
       resolve_activity_followups: { Args: { p_user: string }; Returns: Json };
+      save_track_intro: {
+        Args: {
+          p_actor_id: string;
+          p_actor_role: string;
+          p_body: string;
+          p_title: string;
+          p_track_id: string;
+        };
+        Returns: {
+          approved_at: string | null;
+          approved_by: string | null;
+          body: string;
+          created_at: string;
+          generated_job_id: string | null;
+          status: string;
+          title: string;
+          track_id: string;
+          updated_at: string;
+          updated_by: string | null;
+        };
+        SetofOptions: {
+          from: "*";
+          to: "track_intros";
+          isOneToOne: true;
+          isSetofReturn: false;
+        };
+      };
       seg_status_derived: { Args: { p_seg_id: string }; Returns: string };
       set_card_review_state: {
         Args: {

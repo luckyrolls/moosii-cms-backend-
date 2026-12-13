@@ -22,9 +22,9 @@ that.
 Each hand-applied file's header carries a line like
 `APPLY VIA THE SUPABASE SQL EDITOR — on the 008..0NN reconciliation list`, and the
 high-water number is bumped as migrations are added.
-**148 and 149 are APPLIED ON FINANCIAL ONLY** (2026-12-13, track intros); onward and Moosii each await
-their own go.
-(Current APPLIED high-water, per project from 069: **financial 149 · onward 147 · Moosii 147** (main);
+**148 and 149 are APPLIED ON ALL THREE** (2026-12-13, track intros; financial on its own go, then onward →
+Moosii together on Mark's second go), so the three projects are level again at **149**.
+(Current APPLIED high-water, per project from 069: **financial 149 · onward 149 · Moosii 149** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
@@ -2697,12 +2697,12 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   onward and Moosii on Mark's second go the same day.
 
 - **148 — track intros: `track_intros`, `user_track_intro_seen`, three app functions, two CMS
-  functions** — **APPLIED on financial 2026-12-13; onward and Moosii pending.** SHARED, identical on every project, onward
+  functions** — **APPLIED ON ALL THREE, 2026-12-13.** SHARED, identical on every project, onward
   included; seeds no rows. ADDITIVE: alters nothing that exists (it does grant `EXECUTE` to
   `authenticated` on three new SECURITY DEFINER functions). Contract §16. PRE-CHECK: domain accepted,
   neither table exists. Not re-runnable.
 - **149 — track intros: `content_approvals.entity_type` gains `track_intro`; `reset_test_account`
-  clears `user_track_intro_seen`** — **APPLIED on financial 2026-12-13; onward and Moosii pending.** *** REVIEW REQUIRED ***:
+  clears `user_track_intro_seen`** — **APPLIED ON ALL THREE, 2026-12-13.** *** REVIEW REQUIRED ***:
   replaces a CHECK on the audit table and replaces `reset_test_account` for the fourth time. Requires
   148. PRE-CHECK demands 126's exact CHECK text and 147's exact body md5
   (`7ce795a32d42c6b57727bef821f1f4f6`); the new body md5 is **`7b9bcfcb2981edbc315fa97b9aa6cb37`**
@@ -2710,13 +2710,16 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   whole and the route answers 503.
   **LOCAL PROOF for both** (2026-12-13, `docs/drafts/148-track-intros/run.sh`, PG 17, post-147 Moosii
   schema dump): both files apply with each of the three domain values, every refusal fires, and the 8
-  behaviour cases in `src/lib/__tests__/trackIntros.db.test.ts` pass. Not exercised on PG 15, which is
-  what Moosii runs.
+  behaviour cases in `src/lib/__tests__/trackIntros.db.test.ts` pass.
   **APPLY RECORD for both — FINANCIAL, 2026-12-13** (the committed files at `d81bde8`, 148 then 149, each
   `psql exit 0`, `COMMIT`). Identity: `postgres`, system_identifier **7678069749886157684**,
   `app_settings.domain = financial`. Both PRE-CHECKs and both VERIFYs passed. Read-only post-check: both
   tables empty; `reset_test_account` at `7b9bcfcb2981edbc315fa97b9aa6cb37`; the CHECK accepts
   `track_intro`; no `anon` or `PUBLIC` EXECUTE on any of the five functions or the reset.
+  **APPLY RECORD for both — ONWARD, then MOOSII, 2026-12-13** (the same files, unchanged since `d81bde8`;
+  each `psql exit 0`, `COMMIT`). Identities: onward system_identifier **7709921036448056681**, PG 17.12;
+  Moosii **7481590244898220655**, PG 15.8. PRE-CHECKs, VERIFYs and the read-only post-check matched
+  financial's on both. Types regenerated from Moosii afterwards.
 
 - **146 — the app-activity log: `user_activity_events` + `log_activity_event()`** — **APPLIED ON
   ALL THREE, 2026-12-11** (three goes, in the order financial → onward → Moosii). REVIEWED AND
