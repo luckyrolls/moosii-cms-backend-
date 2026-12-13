@@ -1,7 +1,11 @@
 import type { Request } from "express";
 import { supabase } from "../supabase";
 
-export type ApprovalEntityType = "segment" | "image" | "quiz" | "questionnaire" | "lesson" | "sub_segment";
+// Every value content_approvals.entity_type accepts. Two are never written through logApproval:
+// 'track' comes from the archive trigger (126), and 'track_intro' from save_track_intro /
+// approve_track_intro (148), where the audit row must be atomic with the change it records.
+export type ApprovalEntityType =
+  | "segment" | "image" | "quiz" | "questionnaire" | "lesson" | "sub_segment" | "track" | "track_intro";
 export type ApprovalAction =
   | "approve" | "unapprove" | "publish" | "unpublish"
   // migration 056 — card review stages

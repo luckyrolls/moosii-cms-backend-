@@ -204,6 +204,15 @@ CMS-direct list. Policies below are as measured; identical shape on all three pr
 | `due_onboarding_questions()` / `mark_onboarding_questions_shown(uuid[])` | SECURITY DEFINER, `search_path` pinned; EXECUTE granted to **authenticated**, revoked from **PUBLIC and anon**. `service_role` also holds it from Supabase's default privileges on new functions (not from a grant in 147, and the same is true of 146's `log_activity_event`) — harmless, since that credential bypasses RLS anyway | app-facing, called directly on Supabase — the 146 precedent, not 094's service-role default |
 | `onboarding_ask_limits()` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | reads `onboarding_max_asks` AND `onboarding_reask_min_hours` in one call (`app_settings` is RLS-on with no policy) — `activity_followup_limits()`'s exact shape, NARROWER on purpose: no client needs the numbers, so `authenticated` is not granted as it is on 113's |
 
+## Track intros (migrations 148 + 149 — BUILT, NOT APPLIED)
+
+| Object | Posture | Note |
+|---|---|---|
+| `track_intros` | RLS on; one policy, SELECT `is_admin()` TO authenticated. Anon nothing; `authenticated` holds SELECT only | written ONLY by `save_track_intro()` / `approve_track_intro()` through the backend. A separate table because every signed-in user can read every column of `tracks`, so a draft there would be public |
+| `user_track_intro_seen` | RLS on, **NO policy**; no client privilege | written ONLY by `mark_track_intro_seen()` |
+| `my_active_track_ids()` / `my_track_intros(uuid[])` / `mark_track_intro_seen(uuid)` | SECURITY DEFINER, `search_path` pinned; EXECUTE **authenticated**, revoked from PUBLIC and anon | caller is `auth.uid()`, never a parameter |
+| `save_track_intro(…)` / `approve_track_intro(…)` | SECURITY DEFINER, `search_path` pinned; EXECUTE **service_role only** | the actor is a parameter, so no client may call them |
+
 ## `"user"` — column-level write grants (migration 112, both projects)
 
 RLS (`user_self_update` / `user_self_insert`, own row) was the only limit on what a signed-in user could write to their

@@ -27,6 +27,7 @@ import mlpRouter from "./routes/mlp";
 import sourceDocumentsRouter from "./routes/sourceDocuments";
 import usersRouter from "./routes/users";
 import catalogModeRouter, { trackGroupRouter } from "./routes/catalogMode";
+import trackIntrosRouter from "./routes/trackIntros";
 import { trackBuildoutRouter } from "./routes/trackBuildout";
 import factsRouter from "./routes/facts";
 import demoRouter from "./routes/demo";
@@ -87,6 +88,8 @@ app.use("/admin", jwtAuthMiddleware, catalogModeRouter);
 app.use("/tracks", jwtAuthMiddleware, trackGroupRouter);
 // GET /tracks/:id/plan-preview — slice A2 dry run of both batches (read-only, no job row).
 app.use("/tracks", jwtAuthMiddleware, trackBuildoutRouter);
+// Track intros (api-contract.md §16, migrations 148 + 149): GET/PUT /tracks/:id/intro, POST …/approve.
+app.use("/tracks", jwtAuthMiddleware, trackIntrosRouter);
 
 // App-facing (mobile) AND admin console: /classify-update and /mlp verify the
 // end-user's Supabase JWT themselves (NOT the admin-only gate). classify-update has

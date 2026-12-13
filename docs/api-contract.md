@@ -3779,7 +3779,8 @@ backend must preserve and the frontend leans on:
   (§3a) reads the pre-filter pool, so it may over-list age-gated questionnaires.
 - **`content_approvals` — append-only approval audit (migration 043).** One row per
   approve/unapprove/publish/unpublish: `entity_type` (`segment`|`image`|`quiz`|
-  `questionnaire`|`lesson`), `entity_id` (uuid, polymorphic, **no FK** so the audit
+  `questionnaire`|`lesson`|`sub_segment`|`track`, plus `track_intro` from migration 149, §16),
+  `entity_id` (uuid, polymorphic, **no FK** so the audit
   survives entity deletion), `action`, `actor_id` (uuid, no FK), `actor_role`
   (`admin`|`super_admin`), `created_at`. **JWT-STAMPING RULE (mandatory):** the actor is
   ALWAYS `req.user.id`/`req.user.role` from the verified admin JWT — **never** the request
@@ -4521,7 +4522,11 @@ would have survived a full reset.)
 three 2026-12-11.** It is a plain user-keyed entry in the function's `v_activity` array, and step 2
 of the reset runs that array at `activity` depth AND at `full` depth, so one entry covers both.
 
-**`user_onboarding_asks` (migration 147) joins it the same way at BOTH depths — BUILT, NOT APPLIED.**
+**`user_track_intro_seen` (migration 149) joins it the same way at BOTH depths, so `activity` is enough
+to be shown the track intros again — BUILT, NOT APPLIED.**
+
+**`user_onboarding_asks` (migration 147) joins it the same way at BOTH depths — APPLIED on all three
+2026-12-13.**
 Another plain `v_activity` entry, so one line covers `activity` and `full`. Worth knowing how the two
 depths differ afterwards: `full` also clears `user_demographic_responses` and sets
 `onboarding_complete = false`, so `due_onboarding_questions()` returns nothing until the account
@@ -4996,3 +5001,85 @@ it reads `due_onboarding_questions()`, which has already applied the limit. `use
 **`auth.users(id)`** (the house convention — a parent with no profile row is still a real
 `auth.uid()`), `question_id` to `demographic_questions(id)`, both `ON DELETE CASCADE`. It counts
 **shows, never answers**. Cleared at BOTH reset depths — see §12.
+
+## 16. Track intros — BUILT, NOT APPLIED (migrations 148 + 149; all three domains)
+
+A **track intro** is a short parent-facing screen saying why a parent has a track and why it matters:
+one title and one markdown body per track, written and approved in the CMS. It is NOT
+`tracks.description`, which is an internal AI brief and is never shown to a parent. AI drafting is a
+later slice; today an admin writes the text.
+
+**The serving rule: a parent is only ever given an intro that is APPROVED, on a track that is NOT
+ARCHIVED, and that is in THEIR OWN active set.** All three are enforced inside `my_track_intros()`;
+naming a track in the argument never widens it. Archived means `tracks.archived_at IS NOT NULL` — the
+catalog mode switcher (§13) sets that column too, and `mode_archived` only records who set it.
+
+**Clinical gating is DEFERRED.** In v1 any admin can approve, unlike every other approve route. This
+becomes `can_approve_clinical` before real users.
+
+**Apply order: 148, then 149.** Before 148 every route answers `503 track_intros_not_available`.
+Between the two, drafts save and read normally but approving answers that same 503 and changes
+nothing, because the audit table does not yet accept `track_intro`.
+
+### Tables
+
+`track_intros` — PK `track_id` (FK to `tracks`, **ON DELETE RESTRICT**: a track with an intro cannot be
+deleted).
+
+| column | meaning |
+|---|---|
+| `title` | 1–80 characters |
+| `body` | markdown, 1–1500 characters |
+| `status` | `draft` (default) or `approved` |
+| `approved_by`, `approved_at` | both set exactly when `status = 'approved'`, by CHECK |
+| `generated_job_id` | provenance for the AI slice; always null today; no FK |
+| `created_at`, `updated_at`, `updated_by` | `updated_*` track the TEXT; approving does not move them |
+
+RLS on with one policy, SELECT for `is_admin()`. No client can write it.
+
+`user_track_intro_seen` — PK `(user_id, track_id)`, `seen_at`. FKs to `public."user"` and `tracks`, both
+ON DELETE CASCADE. RLS on with NO policy and no client privilege. Cleared at both reset depths (§12).
+
+### App functions — Supabase RPC, no backend route
+
+The caller is always `auth.uid()`; none takes a user id. No signed-in caller raises
+`track_intro:no_user` (`28000`). EXECUTE is `authenticated`; `anon` and `PUBLIC` are refused.
+
+```
+supabase.rpc('my_active_track_ids')                       -> [uuid, ...]
+supabase.rpc('my_track_intros', { p_track_ids?: [uuid] }) -> [{ track_id, track_name, title, body, seen }]
+supabase.rpc('mark_track_intro_seen', { p_track_id })     -> void
+```
+
+- `my_active_track_ids()` is the caller's resolved set from `user_active_tracks_for_user` — the same
+  resolver the plan uses, never a second copy of it.
+- `my_track_intros()` with no argument (or null) returns every servable intro, highest track weight
+  first; an **empty array** returns none. `seen` is true once the parent has been marked.
+- `mark_track_intro_seen()` is idempotent and keeps the first `seen_at`. An unknown track is `23503`.
+- **`seen` survives an edit.** Re-approving a changed intro does not show it again to a parent who has
+  already seen the old one.
+
+### CMS routes — admin JWT, actor from the token only
+
+```
+GET  /tracks/:id/intro                          → 200 { intro: {...} | null }
+PUT  /tracks/:id/intro          { title, body } → 200 { intro }
+POST /tracks/:id/intro/approve                  → 200 { intro }
+```
+
+`intro` is the whole `track_intros` row.
+
+- **PUT always returns the intro to `draft`**, even if the text is unchanged, so parents stop seeing it
+  until it is approved again. Both fields are required and trimmed.
+- The audit rows use `content_approvals.entity_type = 'track_intro'`, `entity_id` = the **track** id.
+  Approving writes `approve`; editing an approved intro writes `unapprove`; saving a draft writes
+  nothing. Each is written in the SAME transaction as the change (`save_track_intro`,
+  `approve_track_intro`; `service_role` only), so a 200 proves the row exists.
+
+| status | code | when |
+|---|---|---|
+| 400 | `invalid_intro` | a field is missing, blank, not a string, or over its limit |
+| 404 | `track_not_found` | no such track, or a malformed id |
+| 409 | `track_intro_missing` | approve with nothing saved |
+| 409 | `track_intro_already_approved` | approve twice |
+| 503 | `track_intros_not_available` | 148 or 149 is not applied on this project yet |
