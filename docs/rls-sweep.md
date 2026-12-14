@@ -208,6 +208,7 @@ CMS-direct list. Policies below are as measured; identical shape on all three pr
 
 | Object | Posture | Note |
 |---|---|---|
+| `questionnaire_risk_bands`, `questionnaire_answer_risk_floors` (151, **DRAFT, not applied**) | RLS on, **no policy**, client grants revoked — backend-only; anon, parents and CMS admins are refused | written by `create_questionnaire_atom()` as service_role. Separate tables because every signed-in user can read `questionnaire_answers` |
 | `track_intros` | RLS on; one policy, SELECT `is_admin()` TO authenticated. Anon nothing; `authenticated` holds SELECT only | written ONLY by `save_track_intro()` / `approve_track_intro()` through the backend. A separate table because every signed-in user can read every column of `tracks`, so a draft there would be public |
 | `user_track_intro_seen` | RLS on, **NO policy**; no client privilege | written ONLY by `mark_track_intro_seen()` |
 | `my_active_track_ids()` / `my_track_intros(uuid[])` / `mark_track_intro_seen(uuid)` | SECURITY DEFINER, `search_path` pinned; EXECUTE **authenticated**, revoked from PUBLIC and anon | caller is `auth.uid()`, never a parameter |

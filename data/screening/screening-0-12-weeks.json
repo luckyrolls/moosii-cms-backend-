@@ -1,0 +1,1054 @@
+{
+  "source": {
+    "document": "Infant Developmental Screening Questionnaire (0–12 Weeks)",
+    "author": "Michelle",
+    "document_date": "2026-11-18",
+    "converted": "2026-12-14"
+  },
+  "defaults": {
+    "kind": "diagnostic",
+    "is_published": false,
+    "question_answer_status": "pending",
+    "onboarding_text": "Try each of these with your baby when they are calm, fed and alert, ideally over a day or two, rather than answering from memory. Choose Yes if your baby does it regularly, Sometimes if it is just starting or comes and goes, or Not yet.",
+    "onboarding_text_is_provisional": true
+  },
+  "answer_scale": [
+    {
+      "sequence": 1,
+      "answer_text": "Yes",
+      "score": 10,
+      "risk_floor_if_red_flag": null
+    },
+    {
+      "sequence": 2,
+      "answer_text": "Sometimes",
+      "score": 5,
+      "risk_floor_if_red_flag": "moderate"
+    },
+    {
+      "sequence": 3,
+      "answer_text": "Not yet",
+      "score": 0,
+      "risk_floor_if_red_flag": "high"
+    }
+  ],
+  "risk_bands": [
+    {
+      "score_min": 45,
+      "score_max": 60,
+      "risk_level": "low"
+    },
+    {
+      "score_min": 30,
+      "score_max": 40,
+      "risk_level": "moderate"
+    },
+    {
+      "score_min": 0,
+      "score_max": 25,
+      "risk_level": "high"
+    }
+  ],
+  "questionnaires": [
+    {
+      "code": "FM-W1",
+      "domain": "Fine Motor",
+      "window": "W1",
+      "window_label": "0–2 weeks",
+      "age_days_min": 0,
+      "age_days_max": 14,
+      "host_track_id": "9f15b0ff-6d94-45da-90ae-0d37047b2aeb",
+      "questionnaire_name": "Fine Motor: 0–2 weeks",
+      "age_months": 0,
+      "priority": 380,
+      "questions": [
+        {
+          "item_code": "FM-W1-01",
+          "sequence": 1,
+          "question_text": "When you press your finger into your baby's palm, does your baby close their fingers around it? (Check both hands.)",
+          "red_flag": true
+        },
+        {
+          "item_code": "FM-W1-02",
+          "sequence": 2,
+          "question_text": "Does your baby bring a hand to or near the mouth?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W1-03",
+          "sequence": 3,
+          "question_text": "Do your baby's hands open at least sometimes, rather than staying tightly fisted all day?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W1-04",
+          "sequence": 4,
+          "question_text": "Does your baby move both arms about the same amount, with neither arm noticeably still or limp?",
+          "red_flag": true
+        },
+        {
+          "item_code": "FM-W1-05",
+          "sequence": 5,
+          "question_text": "Does your baby wiggle the fingers on both hands?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W1-06",
+          "sequence": 6,
+          "question_text": "When a hand reaches the mouth, does your baby suck on the fist or fingers?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "FM-W2",
+      "domain": "Fine Motor",
+      "window": "W2",
+      "window_label": "2–4 weeks",
+      "age_days_min": 15,
+      "age_days_max": 28,
+      "host_track_id": "9f15b0ff-6d94-45da-90ae-0d37047b2aeb",
+      "questionnaire_name": "Fine Motor: 2–4 weeks",
+      "age_months": 0,
+      "priority": 480,
+      "questions": [
+        {
+          "item_code": "FM-W2-01",
+          "sequence": 1,
+          "question_text": "When you press your finger into each palm, does your baby grip it firmly with both hands?",
+          "red_flag": true
+        },
+        {
+          "item_code": "FM-W2-02",
+          "sequence": 2,
+          "question_text": "Does your baby keep hold of your finger for a few seconds before letting go?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W2-03",
+          "sequence": 3,
+          "question_text": "Does your baby bring a hand to the mouth several times a day?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W2-04",
+          "sequence": 4,
+          "question_text": "When calm or drowsy, do your baby's hands relax and open loosely?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W2-05",
+          "sequence": 5,
+          "question_text": "When you stroke the back of your baby's hand, do the fingers spread or open?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W2-06",
+          "sequence": 6,
+          "question_text": "Does your baby use both arms and hands about equally?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "FM-W3",
+      "domain": "Fine Motor",
+      "window": "W3",
+      "window_label": "4–8 weeks",
+      "age_days_min": 29,
+      "age_days_max": 56,
+      "host_track_id": "9f15b0ff-6d94-45da-90ae-0d37047b2aeb",
+      "questionnaire_name": "Fine Motor: 4–8 weeks",
+      "age_months": 0,
+      "priority": 580,
+      "questions": [
+        {
+          "item_code": "FM-W3-01",
+          "sequence": 1,
+          "question_text": "When your baby is calm, are the hands open or loosely closed more than half the time?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W3-02",
+          "sequence": 2,
+          "question_text": "Does your baby bring one or both hands to the mouth and suck on them?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W3-03",
+          "sequence": 3,
+          "question_text": "When you place a light rattle or toy ring in your baby's hand, does your baby hold it for a few seconds?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W3-04",
+          "sequence": 4,
+          "question_text": "When excited by a face or toy, does your baby wave or swipe the arms toward it?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W3-05",
+          "sequence": 5,
+          "question_text": "Does your baby open and close the hands, or move the fingers, while looking at something?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W3-06",
+          "sequence": 6,
+          "question_text": "Does your baby use both arms and hands about equally?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "FM-W4",
+      "domain": "Fine Motor",
+      "window": "W4",
+      "window_label": "8–12 weeks",
+      "age_days_min": 57,
+      "age_days_max": 84,
+      "host_track_id": "9f15b0ff-6d94-45da-90ae-0d37047b2aeb",
+      "questionnaire_name": "Fine Motor: 8–12 weeks",
+      "age_months": 1,
+      "priority": 680,
+      "questions": [
+        {
+          "item_code": "FM-W4-01",
+          "sequence": 1,
+          "question_text": "When your baby is awake and calm, are the hands open or loosely closed most of the time (not tightly fisted)?",
+          "red_flag": true
+        },
+        {
+          "item_code": "FM-W4-02",
+          "sequence": 2,
+          "question_text": "Lying on the back, does your baby bring both hands together over the chest or to the mouth?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W4-03",
+          "sequence": 3,
+          "question_text": "When you place a rattle in your baby's hand, does your baby hold it and wave or shake it a little?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W4-04",
+          "sequence": 4,
+          "question_text": "When you dangle a toy within reach, does your baby swipe or bat at it?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W4-05",
+          "sequence": 5,
+          "question_text": "Does your baby bring a toy or hand to the mouth to explore it?",
+          "red_flag": false
+        },
+        {
+          "item_code": "FM-W4-06",
+          "sequence": 6,
+          "question_text": "Does your baby use both hands about equally, with no clear preference for one hand yet?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "GM-W1",
+      "domain": "Gross Motor",
+      "window": "W1",
+      "window_label": "0–2 weeks",
+      "age_days_min": 0,
+      "age_days_max": 14,
+      "host_track_id": "b27a8728-6266-427c-ac41-5827f14389cf",
+      "questionnaire_name": "Gross Motor: 0–2 weeks",
+      "age_months": 0,
+      "priority": 380,
+      "questions": [
+        {
+          "item_code": "GM-W1-01",
+          "sequence": 1,
+          "question_text": "Lying on the back, does your baby kick both legs and wave both arms, about equally on each side?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W1-02",
+          "sequence": 2,
+          "question_text": "Lying on the tummy (while awake and watched), does your baby turn the head to one side to clear the nose?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W1-03",
+          "sequence": 3,
+          "question_text": "On the tummy, does your baby lift the head off the surface, even for a moment?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W1-04",
+          "sequence": 4,
+          "question_text": "When startled by a noise or sudden movement, does your baby fling both arms out and then pull them back in?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W1-05",
+          "sequence": 5,
+          "question_text": "Held upright with feet touching a firm surface, does your baby make stepping movements?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W1-06",
+          "sequence": 6,
+          "question_text": "When you pick your baby up, does the body feel neither very floppy nor very stiff?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "GM-W2",
+      "domain": "Gross Motor",
+      "window": "W2",
+      "window_label": "2–4 weeks",
+      "age_days_min": 15,
+      "age_days_max": 28,
+      "host_track_id": "b27a8728-6266-427c-ac41-5827f14389cf",
+      "questionnaire_name": "Gross Motor: 2–4 weeks",
+      "age_months": 0,
+      "priority": 480,
+      "questions": [
+        {
+          "item_code": "GM-W2-01",
+          "sequence": 1,
+          "question_text": "Lying on the back, does your baby move both arms and both legs about equally?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W2-02",
+          "sequence": 2,
+          "question_text": "On the tummy, does your baby lift the head briefly and turn it from one side to the other?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W2-03",
+          "sequence": 3,
+          "question_text": "Lying on the back, does your baby turn the head to both the left and the right, without always favoring one side?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W2-04",
+          "sequence": 4,
+          "question_text": "When you gently pull your baby by the hands toward sitting, does your baby try to bring the head along, even if it lags behind?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W2-05",
+          "sequence": 5,
+          "question_text": "Does your baby kick the legs one after the other, as if pedaling?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W2-06",
+          "sequence": 6,
+          "question_text": "When you hold your baby, does the body feel neither very floppy nor very stiff, and does your baby not arch backward most of the time?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "GM-W3",
+      "domain": "Gross Motor",
+      "window": "W3",
+      "window_label": "4–8 weeks",
+      "age_days_min": 29,
+      "age_days_max": 56,
+      "host_track_id": "b27a8728-6266-427c-ac41-5827f14389cf",
+      "questionnaire_name": "Gross Motor: 4–8 weeks",
+      "age_months": 0,
+      "priority": 580,
+      "questions": [
+        {
+          "item_code": "GM-W3-01",
+          "sequence": 1,
+          "question_text": "On the tummy, does your baby lift the head partway up (about 45°) for a few seconds?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W3-02",
+          "sequence": 2,
+          "question_text": "Held upright against your shoulder, does your baby hold the head up for a few seconds before it bobs?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W3-03",
+          "sequence": 3,
+          "question_text": "Held upright with feet on a firm surface, does your baby push down with the legs?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W3-04",
+          "sequence": 4,
+          "question_text": "Lying on the back, does your baby kick both legs and move both arms about equally?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W3-05",
+          "sequence": 5,
+          "question_text": "Does your baby turn the head equally to both sides, with no flat spot or tilt developing?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W3-06",
+          "sequence": 6,
+          "question_text": "When you hold your baby, does the body feel neither very floppy nor very stiff?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "GM-W4",
+      "domain": "Gross Motor",
+      "window": "W4",
+      "window_label": "8–12 weeks",
+      "age_days_min": 57,
+      "age_days_max": 84,
+      "host_track_id": "b27a8728-6266-427c-ac41-5827f14389cf",
+      "questionnaire_name": "Gross Motor: 8–12 weeks",
+      "age_months": 1,
+      "priority": 680,
+      "questions": [
+        {
+          "item_code": "GM-W4-01",
+          "sequence": 1,
+          "question_text": "On the tummy, does your baby push up on the forearms and lift the head and upper chest?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W4-02",
+          "sequence": 2,
+          "question_text": "Held upright in a sitting or standing position, does your baby hold the head steady with only a little bobbing?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W4-03",
+          "sequence": 3,
+          "question_text": "Held upright with feet on a firm surface, does your baby push down and bear some weight on the legs?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W4-04",
+          "sequence": 4,
+          "question_text": "When gently pulled toward sitting, does your baby's head come up with the body, with only slight lag?",
+          "red_flag": false
+        },
+        {
+          "item_code": "GM-W4-05",
+          "sequence": 5,
+          "question_text": "Does your baby move both sides of the body equally and turn the head easily in both directions?",
+          "red_flag": true
+        },
+        {
+          "item_code": "GM-W4-06",
+          "sequence": 6,
+          "question_text": "When you hold your baby, does the body feel neither very floppy nor very stiff?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "SL-W1",
+      "domain": "Speech & Language",
+      "window": "W1",
+      "window_label": "0–2 weeks",
+      "age_days_min": 0,
+      "age_days_max": 14,
+      "host_track_id": "3caf78fa-f40b-4c3b-8b3a-013106ac5d40",
+      "questionnaire_name": "Speech & Language: 0–2 weeks",
+      "age_months": 0,
+      "priority": 380,
+      "questions": [
+        {
+          "item_code": "SL-W1-01",
+          "sequence": 1,
+          "question_text": "Does your baby cry to signal hunger or discomfort?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W1-02",
+          "sequence": 2,
+          "question_text": "When there is a sudden loud sound, does your baby startle, blink, cry, or stop moving?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SL-W1-03",
+          "sequence": 3,
+          "question_text": "When you talk softly near your baby, does your baby quiet or become still for a moment?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W1-04",
+          "sequence": 4,
+          "question_text": "Does your baby make small sounds other than crying, such as grunts, sighs, or squeaks?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W1-05",
+          "sequence": 5,
+          "question_text": "Is your baby's cry strong, rather than very weak, hoarse, or unusually high-pitched?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SL-W1-06",
+          "sequence": 6,
+          "question_text": "During feeds, does your baby suck and swallow in a steady rhythm without frequent choking or coughing?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "SL-W2",
+      "domain": "Speech & Language",
+      "window": "W2",
+      "window_label": "2–4 weeks",
+      "age_days_min": 15,
+      "age_days_max": 28,
+      "host_track_id": "3caf78fa-f40b-4c3b-8b3a-013106ac5d40",
+      "questionnaire_name": "Speech & Language: 2–4 weeks",
+      "age_months": 0,
+      "priority": 480,
+      "questions": [
+        {
+          "item_code": "SL-W2-01",
+          "sequence": 1,
+          "question_text": "Does your baby startle, blink, or cry at a sudden loud sound?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SL-W2-02",
+          "sequence": 2,
+          "question_text": "Does your baby quiet or stop fussing for a moment when hearing a familiar voice?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W2-03",
+          "sequence": 3,
+          "question_text": "Does your baby make small throaty or gurgling sounds when content?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W2-04",
+          "sequence": 4,
+          "question_text": "Does your baby's cry change (louder, softer, more urgent) depending on what is wrong?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W2-05",
+          "sequence": 5,
+          "question_text": "When you talk from the side, do your baby's eyes shift or move toward your voice?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W2-06",
+          "sequence": 6,
+          "question_text": "During feeds, does your baby suck and swallow steadily without frequent choking, coughing, or milk leaking from the mouth?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "SL-W3",
+      "domain": "Speech & Language",
+      "window": "W3",
+      "window_label": "4–8 weeks",
+      "age_days_min": 29,
+      "age_days_max": 56,
+      "host_track_id": "3caf78fa-f40b-4c3b-8b3a-013106ac5d40",
+      "questionnaire_name": "Speech & Language: 4–8 weeks",
+      "age_months": 0,
+      "priority": 580,
+      "questions": [
+        {
+          "item_code": "SL-W3-01",
+          "sequence": 1,
+          "question_text": "Does your baby react to sounds, by startling, blinking, stilling, or changing activity?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SL-W3-02",
+          "sequence": 2,
+          "question_text": "Does your baby make soft vowel sounds, like \"ooh\" or \"aah\" (cooing)?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W3-03",
+          "sequence": 3,
+          "question_text": "When you talk to your baby face to face, does your baby make sounds back?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W3-04",
+          "sequence": 4,
+          "question_text": "Does your baby quiet, brighten, or smile when hearing your voice?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W3-05",
+          "sequence": 5,
+          "question_text": "Do your baby's eyes or head turn toward a voice or sound coming from the side?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W3-06",
+          "sequence": 6,
+          "question_text": "Can you tell different cries apart, such as a hungry cry and a tired cry?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "SL-W4",
+      "domain": "Speech & Language",
+      "window": "W4",
+      "window_label": "8–12 weeks",
+      "age_days_min": 57,
+      "age_days_max": 84,
+      "host_track_id": "3caf78fa-f40b-4c3b-8b3a-013106ac5d40",
+      "questionnaire_name": "Speech & Language: 8–12 weeks",
+      "age_months": 1,
+      "priority": 680,
+      "questions": [
+        {
+          "item_code": "SL-W4-01",
+          "sequence": 1,
+          "question_text": "Does your baby coo or make vowel sounds such as \"ooh,\" \"aah,\" or \"eh\"?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SL-W4-02",
+          "sequence": 2,
+          "question_text": "Does your baby turn the head toward a sound or voice coming from the side?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SL-W4-03",
+          "sequence": 3,
+          "question_text": "When you talk and then pause, does your baby make sounds back, taking turns with you?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W4-04",
+          "sequence": 4,
+          "question_text": "Does your baby make happy sounds, such as squeals, gurgles, or chuckles, when playing?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W4-05",
+          "sequence": 5,
+          "question_text": "Does your baby quiet or look toward you when you start talking from across the room?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SL-W4-06",
+          "sequence": 6,
+          "question_text": "Does your baby use different cries or fussy sounds for different needs?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "SE-W1",
+      "domain": "Social-Emotional + Sensory",
+      "window": "W1",
+      "window_label": "0–2 weeks",
+      "age_days_min": 0,
+      "age_days_max": 14,
+      "host_track_id": "351aaa24-c8e0-46f1-804d-80436bcafea5",
+      "questionnaire_name": "Social-Emotional + Sensory: 0–2 weeks",
+      "age_months": 0,
+      "priority": 380,
+      "questions": [
+        {
+          "item_code": "SE-W1-01",
+          "sequence": 1,
+          "question_text": "When upset, does your baby calm, at least sometimes, when picked up, rocked, or spoken to?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W1-02",
+          "sequence": 2,
+          "question_text": "When held close (about 8–12 inches from your face), does your baby look at your face, even briefly?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W1-03",
+          "sequence": 3,
+          "question_text": "Does your baby settle with swaddling, skin-to-skin contact, or being held snugly?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W1-04",
+          "sequence": 4,
+          "question_text": "Does your baby wake for feeds and have short quiet, alert periods with eyes open?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W1-05",
+          "sequence": 5,
+          "question_text": "Does your baby handle diaper changes, baths, and being moved without extreme distress every single time?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W1-06",
+          "sequence": 6,
+          "question_text": "Does your baby blink, squint, or turn away from a bright light?",
+          "red_flag": true
+        }
+      ]
+    },
+    {
+      "code": "SE-W2",
+      "domain": "Social-Emotional + Sensory",
+      "window": "W2",
+      "window_label": "2–4 weeks",
+      "age_days_min": 15,
+      "age_days_max": 28,
+      "host_track_id": "351aaa24-c8e0-46f1-804d-80436bcafea5",
+      "questionnaire_name": "Social-Emotional + Sensory: 2–4 weeks",
+      "age_months": 0,
+      "priority": 480,
+      "questions": [
+        {
+          "item_code": "SE-W2-01",
+          "sequence": 1,
+          "question_text": "When upset, does your baby calm within a few minutes of being held, fed, or rocked?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W2-02",
+          "sequence": 2,
+          "question_text": "Does your baby look at your face for a few seconds when you are close?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SE-W2-03",
+          "sequence": 3,
+          "question_text": "Do your baby's eyes follow your face or a black-and-white picture a short way to one side?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W2-04",
+          "sequence": 4,
+          "question_text": "Does your baby relax into your body when held, rather than stiffening or pulling away?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W2-05",
+          "sequence": 5,
+          "question_text": "Does your baby have quiet, alert times when looking around?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W2-06",
+          "sequence": 6,
+          "question_text": "Does your baby handle bathing, dressing, and new textures without extreme distress every time?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "SE-W3",
+      "domain": "Social-Emotional + Sensory",
+      "window": "W3",
+      "window_label": "4–8 weeks",
+      "age_days_min": 29,
+      "age_days_max": 56,
+      "host_track_id": "351aaa24-c8e0-46f1-804d-80436bcafea5",
+      "questionnaire_name": "Social-Emotional + Sensory: 4–8 weeks",
+      "age_months": 0,
+      "priority": 490,
+      "questions": [
+        {
+          "item_code": "SE-W3-01",
+          "sequence": 1,
+          "question_text": "Does your baby smile back when you smile and talk to them? (Often first seen around 6 weeks.)",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W3-02",
+          "sequence": 2,
+          "question_text": "Does your baby watch your face and follow it as you move slowly from side to side?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SE-W3-03",
+          "sequence": 3,
+          "question_text": "Does your baby look at you when you talk?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W3-04",
+          "sequence": 4,
+          "question_text": "Can your baby briefly calm themselves, for example by sucking on a hand or looking around?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W3-05",
+          "sequence": 5,
+          "question_text": "Does your baby handle bathing, dressing, and different textures without extreme distress every time?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W3-06",
+          "sequence": 6,
+          "question_text": "Are your baby's sleep and awake times starting to follow a rough pattern?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "SE-W4",
+      "domain": "Social-Emotional + Sensory",
+      "window": "W4",
+      "window_label": "8–12 weeks",
+      "age_days_min": 57,
+      "age_days_max": 84,
+      "host_track_id": "351aaa24-c8e0-46f1-804d-80436bcafea5",
+      "questionnaire_name": "Social-Emotional + Sensory: 8–12 weeks",
+      "age_months": 1,
+      "priority": 580,
+      "questions": [
+        {
+          "item_code": "SE-W4-01",
+          "sequence": 1,
+          "question_text": "Does your baby smile at people when they talk or smile to them?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SE-W4-02",
+          "sequence": 2,
+          "question_text": "Do your baby's eyes follow a moving face or toy from one side, across the middle, to the other side?",
+          "red_flag": true
+        },
+        {
+          "item_code": "SE-W4-03",
+          "sequence": 3,
+          "question_text": "Does your baby seem to enjoy face-to-face play, and fuss or look for you when it stops?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W4-04",
+          "sequence": 4,
+          "question_text": "Can your baby calm themselves for a short time, for example by sucking on hands or looking around?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W4-05",
+          "sequence": 5,
+          "question_text": "When very upset, does your baby usually calm within about 10 minutes with your comfort?",
+          "red_flag": false
+        },
+        {
+          "item_code": "SE-W4-06",
+          "sequence": 6,
+          "question_text": "Does your baby handle bathing, clothing, being held in different positions, and household noise without extreme distress every time?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "CG-W1",
+      "domain": "Cognitive",
+      "window": "W1",
+      "window_label": "0–2 weeks",
+      "age_days_min": 0,
+      "age_days_max": 14,
+      "host_track_id": "c13d8112-9822-42c8-91bf-e157dafb0e46",
+      "questionnaire_name": "Cognitive: 0–2 weeks",
+      "age_months": 0,
+      "priority": 380,
+      "questions": [
+        {
+          "item_code": "CG-W1-01",
+          "sequence": 1,
+          "question_text": "When awake and alert, does your baby focus on a bold black-and-white card held 8–12 inches away, even briefly?",
+          "red_flag": true
+        },
+        {
+          "item_code": "CG-W1-02",
+          "sequence": 2,
+          "question_text": "Does your baby look longer at a face or bold pattern than at a plain, blank surface?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W1-03",
+          "sequence": 3,
+          "question_text": "Does your baby become quiet and still for a moment to take in a new sound or sight?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W1-04",
+          "sequence": 4,
+          "question_text": "When the same gentle sound repeats several times (like a rattle), does your baby react less each time?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W1-05",
+          "sequence": 5,
+          "question_text": "Does your baby calm more easily with a parent's voice, smell, or touch than with someone unfamiliar?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W1-06",
+          "sequence": 6,
+          "question_text": "When placed in the usual feeding position, does your baby quiet, root, or start sucking, as if recognizing it?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "CG-W2",
+      "domain": "Cognitive",
+      "window": "W2",
+      "window_label": "2–4 weeks",
+      "age_days_min": 15,
+      "age_days_max": 28,
+      "host_track_id": "c13d8112-9822-42c8-91bf-e157dafb0e46",
+      "questionnaire_name": "Cognitive: 2–4 weeks",
+      "age_months": 0,
+      "priority": 480,
+      "questions": [
+        {
+          "item_code": "CG-W2-01",
+          "sequence": 1,
+          "question_text": "Does your baby fix their eyes on a high-contrast picture or your face for several seconds?",
+          "red_flag": true
+        },
+        {
+          "item_code": "CG-W2-02",
+          "sequence": 2,
+          "question_text": "Does your baby look longer at a new picture or toy than at one they have seen many times?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W2-03",
+          "sequence": 3,
+          "question_text": "Does your baby stop sucking or moving for a moment to pay attention to a new sound?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W2-04",
+          "sequence": 4,
+          "question_text": "Does your baby get used to a repeated household noise and react less to it over time?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W2-05",
+          "sequence": 5,
+          "question_text": "Does your baby settle faster for a parent or main caregiver than for other people?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W2-06",
+          "sequence": 6,
+          "question_text": "Does your baby quiet or begin rooting when you get ready to feed, before the feed starts?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "CG-W3",
+      "domain": "Cognitive",
+      "window": "W3",
+      "window_label": "4–8 weeks",
+      "age_days_min": 29,
+      "age_days_max": 56,
+      "host_track_id": "c13d8112-9822-42c8-91bf-e157dafb0e46",
+      "questionnaire_name": "Cognitive: 4–8 weeks",
+      "age_months": 0,
+      "priority": 580,
+      "questions": [
+        {
+          "item_code": "CG-W3-01",
+          "sequence": 1,
+          "question_text": "Does your baby pay attention to faces or toys, watching them for several seconds at a time?",
+          "red_flag": true
+        },
+        {
+          "item_code": "CG-W3-02",
+          "sequence": 2,
+          "question_text": "Does your baby look back and forth between two objects or two people?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W3-03",
+          "sequence": 3,
+          "question_text": "Does your baby get excited (kicking, waving, breathing faster) on seeing a familiar person, breast, or bottle?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W3-04",
+          "sequence": 4,
+          "question_text": "When the same activity goes on a long time, does your baby fuss or look away, then perk up with something new?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W3-05",
+          "sequence": 5,
+          "question_text": "Does your baby sometimes look at their own hands?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W3-06",
+          "sequence": 6,
+          "question_text": "When a toy moves slowly away from the center, does your baby keep watching it?",
+          "red_flag": false
+        }
+      ]
+    },
+    {
+      "code": "CG-W4",
+      "domain": "Cognitive",
+      "window": "W4",
+      "window_label": "8–12 weeks",
+      "age_days_min": 57,
+      "age_days_max": 84,
+      "host_track_id": "c13d8112-9822-42c8-91bf-e157dafb0e46",
+      "questionnaire_name": "Cognitive: 8–12 weeks",
+      "age_months": 1,
+      "priority": 680,
+      "questions": [
+        {
+          "item_code": "CG-W4-01",
+          "sequence": 1,
+          "question_text": "Does your baby show interest in faces and toys, watching them for 10 seconds or more?",
+          "red_flag": true
+        },
+        {
+          "item_code": "CG-W4-02",
+          "sequence": 2,
+          "question_text": "Does your baby recognize familiar people from across the room, brightening or getting excited?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W4-03",
+          "sequence": 3,
+          "question_text": "Does your baby expect parts of the daily routine, such as getting excited when the bottle or bath comes out?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W4-04",
+          "sequence": 4,
+          "question_text": "Does your baby watch their hands as they move them?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W4-05",
+          "sequence": 5,
+          "question_text": "When a toy makes a sound out of sight, does your baby look around for it?",
+          "red_flag": false
+        },
+        {
+          "item_code": "CG-W4-06",
+          "sequence": 6,
+          "question_text": "Does your baby look longer at a new toy than at a familiar one?",
+          "red_flag": false
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,8 @@ high-water number is bumped as migrations are added.
 **148 and 149 are APPLIED ON ALL THREE** (2026-12-13, track intros; financial on its own go, then onward →
 Moosii together on Mark's second go), so the three projects are level again at **149**.
 **150 is a DRAFT (pending apply) on all three**, and **onward/012** (which requires it) on onward.
+**151 is a DRAFT (pending apply) on all three** (screening questionnaires; independent of 150), and so is
+**152**, its seed: rows on Moosii only, a NOTICE and nothing else on financial and onward.
 (Current APPLIED high-water, per project from 069: **financial 149 · onward 149 · Moosii 149** (main);
 **no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
@@ -2710,6 +2712,29 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   schema dump): 150 applies with each of the three domain values, 012 on onward only, every refusal fires,
   and both track-intro DB suites pass.
 
+- **152 — screening questionnaires, 0–12 weeks: the seed** — **DRAFT (pending apply).** *** MOOSII ONLY ***
+  (on financial and onward it writes nothing and says so). **GENERATED** from
+  `data/screening/screening-0-12-weeks.json` by `npm run gen:screening`; a test fails if the file and the
+  script disagree. Requires 151. Writes 20 questionnaires / 120 questions / 360 answers / 60 bands / 72
+  floors through `create_questionnaire_atom`, all unpublished, no routing. PRE-CHECK: the five host tracks
+  by id (live group, unarchived), no item code exists, no lesson (archived ones included) or questionnaire
+  at a target track + priority. VERIFY: exact counts, the stored wording against an md5 from the document
+  (which also refuses a wrong psql encoding: set `PGCLIENTENCODING=UTF8`), sequences, floors on red-flag
+  questions only, every achievable total in exactly one band, no routing. Not re-runnable.
+  **LOCAL PROOF** (2026-12-14, same harness as 151): all of it, every refusal, and the documented undo.
+- **151 — screening questionnaires: `sequence` + `item_code`, `questionnaire_risk_bands`,
+  `questionnaire_answer_risk_floors`, and `create_questionnaire_atom` learns all of them** — **DRAFT
+  (pending apply) on all three.** SHARED, **SCHEMA ONLY, ZERO ROWS on every project.** *** REVIEW
+  REQUIRED ***: it replaces a function both questionnaire generators call, and installs **`btree_gist`**
+  into `extensions` (available and trusted on all three, installed on none, checked 2026-12-14) for the
+  constraint that refuses overlapping bands. Both tables are backend-only (RLS on, no policy, client
+  grants revoked). Existing rows are not updated. PRE-CHECK: domain, nothing already present, 133's exact
+  body md5 `1d09a15223a1dceaa3a0d476a064539d`; the new body md5 is **`8481bf18fbca5d5425cb407cf3834ef5`**. The VERIFY runs a
+  scored and a check-in payload through the OLD body and the NEW one and compares every row, proves a
+  banded payload and an overlap refusal, and reads both tables as anon and authenticated (refused).
+  Contract §17. Not re-runnable. Regenerate types after the Moosii apply.
+  **LOCAL PROOF** (2026-12-14, `docs/drafts/151-screening-questionnaires/run.sh`, PG 17, Moosii schema
+  plus its content rows): applies with each of the three domain values and every refusal fires.
 - **148 — track intros: `track_intros`, `user_track_intro_seen`, three app functions, two CMS
   functions** — **APPLIED ON ALL THREE, 2026-12-13.** SHARED, identical on every project, onward
   included; seeds no rows. ADDITIVE: alters nothing that exists (it does grant `EXECUTE` to
@@ -3499,6 +3524,9 @@ against the source project before anyone signs in. Four of these were hit on fin
       key. Onward: 1,540 extra grants, fixed by 000a.
 
 **Database, outside `public` (not in the dump; migrations 087/088 fixed these on financial):**
+- [ ] **Extensions** — once 151 is in the source schema, `CREATE EXTENSION btree_gist WITH SCHEMA
+      extensions` BEFORE the restore. A `public` dump carries the constraint that needs it but not the
+      extension, so `questionnaire_risk_bands` would otherwise be restored without its overlap rule.
 - [ ] **Triggers on `auth.users`** — `new_user_trigger`, `on_auth_user_verified`, `on_user_update`.
       Without them a sign-up creates no `public."user"` row, so the CMS refuses the account and the
       app user gets no default track.

@@ -5154,3 +5154,68 @@ row, so every run plans and reports them again.
 **The prompt** is the active `prompts` row of type `track_intro_draft`, then the `prompt_blocks` of type
 `track_intro`: `track_intro_voice_v1` (differs per domain) and `track_intro_rules_v1` (the same
 everywhere). A missing or inactive row fails the job before any AI call; there is no fallback text.
+
+---
+
+## 17. Screening questionnaires: order, risk bands, red-flag floors — NOT APPLIED on any project (migrations 151 + 152)
+
+Human-authored questionnaires whose total score maps to a risk level. **Configuration only:** nothing
+reads the risk, routes on it, records a parent's result or shows it. No prompt row and no model call.
+
+### Order — the reading rule
+
+`questionnaire_questions.sequence` and `questionnaire_answers.sequence` (nullable integers) hold the
+1-based display order. **Every consumer reads `ORDER BY sequence NULLS LAST, created_at`.** Rows older
+than 151 were not updated and keep NULL. `created_at` alone is not an order: every row of one atom
+shares one transaction, so they all carry the same timestamp. From supabase-js:
+`.order('sequence', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })`.
+The app and the CMS do not do this yet; a multi-question questionnaire must not be published until they do.
+
+`questionnaire_questions.item_code` (nullable text, unique where present) is the item's stable code in the
+authored source document.
+
+### The two private tables
+
+| table | columns | rules |
+|---|---|---|
+| `questionnaire_risk_bands` | `id`, `questionnaire_id`, `score_min`, `score_max`, `risk_level`, `created_at` | inclusive at both ends; `risk_level` is `low`, `moderate` or `high`; two bands of one questionnaire cannot overlap (exclusion constraint), not even at one shared score |
+| `questionnaire_answer_risk_floors` | `answer_id` (PK), `risk_floor` | `moderate` or `high`: choosing this answer makes the result at least this level, whatever the total |
+
+Both cascade when the questionnaire is deleted. A GAP between bands is not refused by the database; a seed
+or an import must check its own coverage.
+
+**Who can read or write them: the backend (service role) only.** RLS is on with no policy and the client
+grants are revoked, so anon, parents and a CMS admin's direct client all get `42501`. They are separate
+tables because `questionnaire_answers` is readable by every signed-in user.
+
+### `create_questionnaire_atom(p_payload jsonb)` — new optional payload keys
+
+| key | stored as |
+|---|---|
+| `questions[].item_code` | `questionnaire_questions.item_code`; NULL when absent |
+| `questions[].sequence`, `questions[].answers[].sequence` | as sent; **when absent, the 1-based array position** |
+| `questions[].answers[].risk_floor` | one `questionnaire_answer_risk_floors` row; none when absent |
+| `risk_bands[]` (top level) | `{ score_min, score_max, risk_level }`, one `questionnaire_risk_bands` row each |
+
+Everything else, the returned object included, is as in §2e. An overlapping band raises `23P01`
+(`questionnaire_risk_bands_no_overlap`), a repeated `item_code` raises `23505`, and either one takes the
+whole atom with it. Before 151 these keys are silently ignored.
+
+### The first document — migration 152, MOOSII ONLY
+
+`data/screening/screening-0-12-weeks.json` (human-authored; kept byte for byte) is turned into
+`migrations/152_screening_0_12_weeks_seed.sql` by `npm run gen:screening` (`src/screening/seedSql.ts`),
+which refuses a document with an unknown key, a score gap or a broken sequence. A changed document gets a
+new migration number; an applied one is never regenerated.
+
+It writes 20 questionnaires (5 areas × 4 age windows), 120 questions, 360 answers, 60 bands and 72 floors:
+`kind='diagnostic'`, **unpublished**, no routing rule, no answer action. Answers are Yes 10, Sometimes 5,
+Not yet 0. Bands: 45–60 low, 30–40 moderate, 0–25 high; totals only move in steps of 5, so the unused
+scores between bands cannot occur. On a red-flag question Sometimes has floor `moderate` and Not yet `high`.
+
+- **The age window is not stored.** Only `age` (whole months, a minimum) is, so the 0–2, 2–4 and 4–8 week
+  questionnaires all have `age = 0`, and there is no ceiling. Windows need wiring before any is published.
+- **Drafts are readable.** Any signed-in user can SELECT questionnaire questions, answers and scores through
+  the API, published or not. Bands and floors are not readable.
+- `mlp_item_pool` contains unpublished questionnaires; `rebuildMlp` filters on `is_published`, and that
+  filter is what keeps drafts out of every plan.

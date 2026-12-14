@@ -36,3 +36,7 @@ migrations/onward/010_classify_update_prompt.sql text eol=lf
 migrations/145_reset_test_account_symptoms.sql text eol=lf
 migrations/146_user_activity_events.sql text eol=lf
 migrations/147_delayed_onboarding.sql text eol=lf
+migrations/151_screening_questionnaires.sql text eol=lf
+migrations/152_screening_0_12_weeks_seed.sql text eol=lf
+# Authored screening documents are kept byte for byte (a test pins the sha256).
+data/screening/*.json -text
