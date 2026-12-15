@@ -5219,3 +5219,90 @@ scores between bands cannot occur. On a red-flag question Sometimes has floor `m
   the API, published or not. Bands and floors are not readable.
 - `mlp_item_pool` contains unpublished questionnaires; `rebuildMlp` filters on `is_published`, and that
   filter is what keeps drafts out of every plan.
+
+---
+
+## 18. Track order: one renumber for the whole track — APPLIED ON FINANCIAL, 2026-12-13 (migration 153; all three domains)
+
+**Migration 153 is APPLIED ON FINANCIAL; onward and Moosii each need their own go,** and until theirs
+`renumber_track_items` is `42883 function does not exist` there. It is ADDITIVE — one new function, no
+row changed on any project — and `renumber_track_priorities` is **left in place, unchanged**.
+
+### The ordering rule it serves, in plain words
+
+A track's items sit on **ONE shared priority line, lowest first**: lessons, activities (`lessons.kind =
+'activity'`), questionnaires and check-ins alike. `mlp_item_pool` UNION ALLs `lessons` (archived
+excluded, **any** `kind`) with `questionnaire` and exposes a single `priority` column; `generateFullMLP`
+sorts each track's bucket by `(a.priority ?? 9999) - (b.priority ?? 9999)`
+([generateFullMLP.ts:222](../src/mlp/generateFullMLP.ts:222)). So:
+
+- **lower priority comes first**, across both tables;
+- **a NULL priority sorts as 9999, i.e. last** — and ties with any real 9999;
+- **a tie is NOT broken by kind.** Two items of one track with the same number come back in whatever
+  order PostgREST returned them (the pool select has no `ORDER BY`), then keep that order through V8's
+  stable sort. Practically that is the view's UNION order — lessons, then questionnaires — but nothing
+  guarantees it. **Distinct numbers are the only way to fix an order**, which is what this function is
+  for;
+- `rebuildMlp` filters the pool on `is_published`, so drafts never reach a plan whatever their number.
+
+The old `renumber_track_priorities(p_track_id, uuid[])` re-spaces **lessons only**, to 50, 100, 150 …,
+leaving every questionnaire of the track at its old number and therefore out of place. It is still
+there and still does exactly that; the CMS's Track order screen should call the new function instead.
+
+### `renumber_track_items(p_track_id uuid, p_items jsonb) → integer`
+
+| | |
+|---|---|
+| called by | the CMS, directly on Supabase (`supabase.rpc`), with an admin JWT |
+| guard | `is_admin()`, else `not authorized` — the same guard and the same wording as `renumber_track_priorities` |
+| EXECUTE | PUBLIC, `anon`, `authenticated`, `service_role` — `renumber_track_priorities`' grant set exactly (095 chose not to revoke `anon` from it; onward/000a reproduced that). **`anon` reaches the function and is refused by the guard**, not by the grant |
+| returns | how many items actually MOVED. An item already at its target number is not rewritten, so its `updated_at` is not stamped; sending the current order back returns `0` |
+| writes | `priority` only, on `lessons` and `questionnaire`, in one transaction |
+
+**What the CMS must send:** `p_items` is an **ordered** JSON array, the list as it appears on screen,
+top first:
+
+```json
+[ { "kind": "questionnaire", "id": "…" },
+  { "kind": "lesson",        "id": "…" },
+  { "kind": "lesson",        "id": "…" } ]
+```
+
+`kind` is `"lesson"` for a lesson **and for an activity** (an activity is a `lessons` row with
+`kind = 'activity'`; the payload does not distinguish them), and `"questionnaire"` for a questionnaire
+**and for a check-in** (`questionnaire.kind = 'checkin'`). The array must be **EXACTLY every unarchived
+lesson of the track and every questionnaire whose host track it is** — the same set the screen shows.
+Positions are written as `priority = 300 + 20 × (0-based position)`: 300, 320, 340, …
+
+**Archived lessons are not sent, are refused if sent, and keep their numbers.**
+
+### Refusals — every one of them writes nothing
+
+| the call | error |
+|---|---|
+| caller is not an admin (`anon` included) | `not authorized` |
+| `p_track_id` is null | `renumber_track_items: p_track_id is required` (`22023`) |
+| no such track | `renumber_track_items: no track <id>` (`22023`) |
+| `p_items` is null or not a JSON array | `renumber_track_items: p_items must be a JSON array of { "kind": "lesson" \| "questionnaire", "id": uuid }` (`22023`) |
+| an element is not an object, has an unknown `kind`, or an `id` that is not a uuid | `renumber_track_items: malformed item(s) <the elements>` (`22023`) |
+| the same item twice | `renumber_track_items: item(s) <kind:id> appear more than once` (`22023`) |
+| an id that is not an unarchived item of this track — unknown, another track's, **or an archived lesson** | `renumber_track_items: item(s) <kind:id> are not unarchived items of track <id> (unknown id, another track, or an archived lesson)` (`22023`) |
+| the track has items the list leaves out | `renumber_track_items: item(s) <kind:id> of track <id> are missing from the list. Send every unarchived lesson and every questionnaire of the track.` (`22023`) |
+
+An empty array is accepted only for a track that has no unarchived lesson and no questionnaire, and
+returns `0`.
+
+### What it does NOT touch
+
+Review state, publish state and `content_approvals` are untouched, and **no trigger changes them on a
+priority-only UPDATE**: on `lessons`, `content_edit_policy_guard_trg` is `UPDATE OF description,
+safety_sensitive`, `lessons_archive_guard_trg` is `UPDATE OF archived_at` and `lessons_publish_guard_trg`
+is `UPDATE OF is_published`; on `questionnaire`, `questionnaire_group_guard_trg` is `UPDATE OF track_id,
+defer_topic`. What does fire is `set_updated_at_trigger` on both tables, and
+`lessons_force_derived_with_quiz_trg`, which only re-derives the derived column `with_quiz`
+(invariant 10).
+
+**Reordering does not rebuild anyone's plan.** Nothing in the database marks an MLP stale on a priority
+change, and this function does not enqueue a rebuild — the plan picks the new order up at its next
+rebuild. (The rpc named `mark_mlp_stale` in migration 094's comment does **not** exist in any of the
+three databases, checked 2026-12-13.)

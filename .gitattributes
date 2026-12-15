@@ -40,3 +40,4 @@ migrations/151_screening_questionnaires.sql text eol=lf
 migrations/152_screening_0_12_weeks_seed.sql text eol=lf
 # Authored screening documents are kept byte for byte (a test pins the sha256).
 data/screening/*.json -text
+migrations/153_renumber_track_items.sql text eol=lf

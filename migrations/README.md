@@ -28,8 +28,8 @@ Moosii together on Mark's second go), so the three projects are level again at *
 **151 and 152 are APPLIED ON ALL THREE** (2026-12-14, screening questionnaires; financial on Mark's go, then
 onward and Moosii on his second). 152 wrote the 20 drafts on Moosii only, and nothing on financial or onward.
 150 is still a draft, so the high-water skips it: 151 and 152 do not depend on it.
-(Current APPLIED high-water, per project from 069: **financial 152 · onward 152 · Moosii 152** (main), **150
-not applied** on any, the only gap;
+(Current APPLIED high-water, per project from 069: **financial 153 · onward 152 · Moosii 152** (main), **150
+not applied** on any, the only gap below the high-water; 153 is applied on financial only so far;
 otherwise no gaps — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
@@ -2713,6 +2713,45 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   **LOCAL PROOF for both** (2026-12-13, `docs/drafts/150-track-intro-draft/run.sh`, PG 17, post-149 Moosii
   schema dump): 150 applies with each of the three domain values, 012 on onward only, every refusal fires,
   and both track-intro DB suites pass.
+
+- **153 — `renumber_track_items`: re-space a WHOLE track, lessons and questionnaires together** —
+  **APPLIED ON FINANCIAL, 2026-12-13** (onward and Moosii pending, each on its own go). SHARED, identical on
+  all three, **ADDITIVE and ZERO ROWS CHANGED on every project**: it adds one function and alters nothing
+  that exists. `renumber_track_priorities` is LEFT IN PLACE, UNCHANGED (md5 `0129f056…` before and after).
+  *** REVIEW REQUIRED ***: a new SECURITY DEFINER function with function grants.
+  **WHY:** the CMS's Track order screen lists every unarchived item of a track — lessons, activities,
+  questionnaires, check-ins — and the plan builder orders them on ONE shared priority line
+  (`mlp_item_pool` UNION ALLs lessons of ANY `kind`, archived excluded, with `questionnaire`;
+  `generateFullMLP.ts:222` sorts by `priority ?? 9999`, lower first, NULL last, ties NOT broken by kind).
+  `renumber_track_priorities` re-spaces LESSONS ONLY to 50/100/150…, so every questionnaire of the track
+  is left behind and out of place.
+  **WHAT:** `renumber_track_items(p_track_id uuid, p_items jsonb) RETURNS integer`, where `p_items` is an
+  ordered array of `{ "kind": "lesson" | "questionnaire", "id": uuid }`. Writes
+  `priority = 300 + 20 * (0-based position)` to both tables in one transaction, and only where the number
+  changes, so an unmoved item keeps its `updated_at`; returns how many moved. Refuses, writing nothing,
+  unless the list is EXACTLY every unarchived lesson (any `kind`) and every questionnaire of the track —
+  no missing item, extra, duplicate or other track's item. **Archived lessons are not sent, are refused if
+  sent, and keep their numbers.** Guard and grants are `renumber_track_priorities`' exactly: `is_admin()`
+  or `not authorized`, EXECUTE to PUBLIC/anon/authenticated/service_role — so `anon` reaches it and is
+  refused BY THE GUARD. (095 deliberately left `anon` on the sibling: "the CMS calls them; guarded by
+  `is_admin()`"; onward/000a reproduced it. Revoking `anon` from BOTH is worth doing and is backlog, not
+  this file's business.) Contract §18. Re-runnable in effect but PRE-CHECK refuses a second apply.
+  **NO TYPES REGEN NEEDED** for the table types, but `gen:types` does list RPCs — regenerated after the
+  Moosii apply, with the other two projects' applies.
+  **VERIFY runs the function for real on throwaway rows and rolls them back** (151's probe pattern: writes
+  inside a `BEGIN … EXCEPTION` block, `RAISE 'ROLLBACK_THE_PROBE'`, the report survives in a variable).
+  It proves a mixed list re-spaces BOTH tables in the order sent with an activity among them, the archived
+  lesson keeps 777 and another track's lesson keeps 99, no column but `priority` changed, the same order
+  again moves 0 and stamps no `updated_at`, seven refusals each write nothing, a signed-in non-admin and
+  `anon` both get `not authorized`, the role is reset and 0 probe rows are left behind.
+  **APPLY RECORD — FINANCIAL, 2026-12-13** (from the committed file; `psql exit 0`, `COMMIT`). Identity:
+  `postgres`, system_identifier **7678069749886157684**, PG **17.6**, `app_settings.domain = financial`.
+  PRE-CHECK: `domain=financial, renumber_track_priorities and mlp_item_pool present, renumber_track_items
+  absent, 1 admin user(s) for the probe`. All three VERIFY notices ok. Read back afterwards: the function
+  SECURITY DEFINER with `search_path=public`, `RETURNS integer`, EXECUTE held by PUBLIC/anon/authenticated/
+  service_role, the sibling's body md5 unchanged at `0129f056…`, 0 probe rows left, and tracks/lessons/
+  questionnaire counts 7 / 13 / 0 — unchanged.
+  **STILL PENDING: onward, then Moosii, each on Mark's own word.**
 
 - **152 — screening questionnaires, 0–12 weeks: the seed** — **APPLIED ON ALL THREE, 2026-12-14** (financial,
   then onward, then Moosii, each after Mark's go; from `d08645d`). Financial and onward: the NOTICE, zero rows.
