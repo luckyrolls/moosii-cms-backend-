@@ -5157,7 +5157,7 @@ everywhere). A missing or inactive row fails the job before any AI call; there i
 
 ---
 
-## 17. Screening questionnaires: order, risk bands, red-flag floors — NOT APPLIED on any project (migrations 151 + 152)
+## 17. Screening questionnaires: order, risk bands, red-flag floors — APPLIED on all three, 2026-12-14 (migrations 151 + 152; the 20 rows on Moosii only)
 
 Human-authored questionnaires whose total score maps to a risk level. **Configuration only:** nothing
 reads the risk, routes on it, records a parent's result or shows it. No prompt row and no model call.

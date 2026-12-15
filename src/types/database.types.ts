@@ -3341,6 +3341,30 @@ export type Database = {
           },
         ];
       };
+      questionnaire_answer_risk_floors: {
+        Row: {
+          answer_id: string;
+          risk_floor: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          answer_id: string;
+          risk_floor: string;
+        };
+        Update: {
+          answer_id?: string;
+          risk_floor?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "questionnaire_answer_risk_floors_answer_id_fkey";
+            columns: ["answer_id"];
+            isOneToOne: true;
+            referencedRelation: "questionnaire_answers";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       questionnaire_answers: {
         Row: {
           answer_text: string | null;
@@ -3350,6 +3374,7 @@ export type Database = {
           repeat_after_days: number | null;
           response: string | null;
           score: number | null;
+          sequence: number | null;
           updated_at: string | null;
         };
         ComputedFields: never;
@@ -3361,6 +3386,7 @@ export type Database = {
           repeat_after_days?: number | null;
           response?: string | null;
           score?: number | null;
+          sequence?: number | null;
           updated_at?: string | null;
         };
         Update: {
@@ -3371,6 +3397,7 @@ export type Database = {
           repeat_after_days?: number | null;
           response?: string | null;
           score?: number | null;
+          sequence?: number | null;
           updated_at?: string | null;
         };
         Relationships: [
@@ -3388,10 +3415,12 @@ export type Database = {
           answer_status: string | null;
           created_at: string;
           image_url: string | null;
+          item_code: string | null;
           milestone_id: string | null;
           question_id: string;
           question_text: string | null;
           questionnaire_id: string | null;
+          sequence: number | null;
           type: string | null;
           updated_at: string | null;
         };
@@ -3400,10 +3429,12 @@ export type Database = {
           answer_status?: string | null;
           created_at?: string;
           image_url?: string | null;
+          item_code?: string | null;
           milestone_id?: string | null;
           question_id?: string;
           question_text?: string | null;
           questionnaire_id?: string | null;
+          sequence?: number | null;
           type?: string | null;
           updated_at?: string | null;
         };
@@ -3411,10 +3442,12 @@ export type Database = {
           answer_status?: string | null;
           created_at?: string;
           image_url?: string | null;
+          item_code?: string | null;
           milestone_id?: string | null;
           question_id?: string;
           question_text?: string | null;
           questionnaire_id?: string | null;
+          sequence?: number | null;
           type?: string | null;
           updated_at?: string | null;
         };
@@ -3525,6 +3558,49 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: "v_lesson_details";
             referencedColumns: ["track_id"];
+          },
+        ];
+      };
+      questionnaire_risk_bands: {
+        Row: {
+          created_at: string;
+          id: string;
+          questionnaire_id: string;
+          risk_level: string;
+          score_max: number;
+          score_min: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          id?: string;
+          questionnaire_id: string;
+          risk_level: string;
+          score_max: number;
+          score_min: number;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          questionnaire_id?: string;
+          risk_level?: string;
+          score_max?: number;
+          score_min?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "questionnaire_risk_bands_questionnaire_id_fkey";
+            columns: ["questionnaire_id"];
+            isOneToOne: false;
+            referencedRelation: "questionnaire";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "questionnaire_risk_bands_questionnaire_id_fkey";
+            columns: ["questionnaire_id"];
+            isOneToOne: false;
+            referencedRelation: "questionnaire_with_track_name";
+            referencedColumns: ["id"];
           },
         ];
       };

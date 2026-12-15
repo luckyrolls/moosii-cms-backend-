@@ -25,10 +25,12 @@ high-water number is bumped as migrations are added.
 **148 and 149 are APPLIED ON ALL THREE** (2026-12-13, track intros; financial on its own go, then onward →
 Moosii together on Mark's second go), so the three projects are level again at **149**.
 **150 is a DRAFT (pending apply) on all three**, and **onward/012** (which requires it) on onward.
-**151 is a DRAFT (pending apply) on all three** (screening questionnaires; independent of 150), and so is
-**152**, its seed: rows on Moosii only, a NOTICE and nothing else on financial and onward.
-(Current APPLIED high-water, per project from 069: **financial 149 · onward 149 · Moosii 149** (main);
-**no gaps on either** — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
+**151 and 152 are APPLIED ON ALL THREE** (2026-12-14, screening questionnaires; financial on Mark's go, then
+onward and Moosii on his second). 152 wrote the 20 drafts on Moosii only, and nothing on financial or onward.
+150 is still a draft, so the high-water skips it: 151 and 152 do not depend on it.
+(Current APPLIED high-water, per project from 069: **financial 152 · onward 152 · Moosii 152** (main), **150
+not applied** on any, the only gap;
+otherwise no gaps — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
 did not matter. **138, 139 and 140 are all Moosii-only** and never run on financial or onward,
@@ -2712,7 +2714,11 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   schema dump): 150 applies with each of the three domain values, 012 on onward only, every refusal fires,
   and both track-intro DB suites pass.
 
-- **152 — screening questionnaires, 0–12 weeks: the seed** — **DRAFT (pending apply).** *** MOOSII ONLY ***
+- **152 — screening questionnaires, 0–12 weeks: the seed** — **APPLIED ON ALL THREE, 2026-12-14** (financial,
+  then onward, then Moosii, each after Mark's go; from `d08645d`). Financial and onward: the NOTICE, zero rows.
+  Moosii: VERIFY ok, 20 / 120 / 360 / 60 / 72, all unpublished; read back afterwards, no `user_mlp` or
+  `user_mlp_mods` row names any of the 20, and the 7 earlier questionnaires are identical (counts, text,
+  `updated_at`, `sequence` NULL). *** MOOSII ONLY ***
   (on financial and onward it writes nothing and says so). **GENERATED** from
   `data/screening/screening-0-12-weeks.json` by `npm run gen:screening`; a test fails if the file and the
   script disagree. Requires 151. Writes 20 questionnaires / 120 questions / 360 answers / 60 bands / 72
@@ -2723,8 +2729,11 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   questions only, every achievable total in exactly one band, no routing. Not re-runnable.
   **LOCAL PROOF** (2026-12-14, same harness as 151): all of it, every refusal, and the documented undo.
 - **151 — screening questionnaires: `sequence` + `item_code`, `questionnaire_risk_bands`,
-  `questionnaire_answer_risk_floors`, and `create_questionnaire_atom` learns all of them** — **DRAFT
-  (pending apply) on all three.** SHARED, **SCHEMA ONLY, ZERO ROWS on every project.** *** REVIEW
+  `questionnaire_answer_risk_floors`, and `create_questionnaire_atom` learns all of them** — **APPLIED ON ALL
+  THREE, 2026-12-14** (financial, then onward, then Moosii, each after Mark's go; from `d08645d`). Identity
+  confirmed by `system_identifier` each time; PRE-CHECK found 133's body on all three; VERIFY ok on all three;
+  read back afterwards: body md5 `8481bf18…`, both tables RLS on with no policy, the three columns, `btree_gist`
+  1.7 in `extensions`. Types regenerated after the Moosii apply. SHARED, **SCHEMA ONLY, ZERO ROWS on every project.** *** REVIEW
   REQUIRED ***: it replaces a function both questionnaire generators call, and installs **`btree_gist`**
   into `extensions` (available and trusted on all three, installed on none, checked 2026-12-14) for the
   constraint that refuses overlapping bands. Both tables are backend-only (RLS on, no policy, client
