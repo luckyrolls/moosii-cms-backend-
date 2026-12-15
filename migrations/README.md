@@ -2715,7 +2715,7 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   and both track-intro DB suites pass.
 
 - **153 — `renumber_track_items`: re-space a WHOLE track, lessons and questionnaires together** —
-  **APPLIED ON FINANCIAL, 2026-12-13** (onward and Moosii pending, each on its own go). SHARED, identical on
+  **APPLIED ON FINANCIAL, 2026-12-15** (onward and Moosii pending, each on its own go). SHARED, identical on
   all three, **ADDITIVE and ZERO ROWS CHANGED on every project**: it adds one function and alters nothing
   that exists. `renumber_track_priorities` is LEFT IN PLACE, UNCHANGED (md5 `0129f056…` before and after).
   *** REVIEW REQUIRED ***: a new SECURITY DEFINER function with function grants.
@@ -2744,13 +2744,17 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   lesson keeps 777 and another track's lesson keeps 99, no column but `priority` changed, the same order
   again moves 0 and stamps no `updated_at`, seven refusals each write nothing, a signed-in non-admin and
   `anon` both get `not authorized`, the role is reset and 0 probe rows are left behind.
-  **APPLY RECORD — FINANCIAL, 2026-12-13** (from the committed file; `psql exit 0`, `COMMIT`). Identity:
+  **APPLY RECORD — FINANCIAL, 2026-12-15** (from the committed file; `psql exit 0`, `COMMIT`). Identity:
   `postgres`, system_identifier **7678069749886157684**, PG **17.6**, `app_settings.domain = financial`.
   PRE-CHECK: `domain=financial, renumber_track_priorities and mlp_item_pool present, renumber_track_items
   absent, 1 admin user(s) for the probe`. All three VERIFY notices ok. Read back afterwards: the function
   SECURITY DEFINER with `search_path=public`, `RETURNS integer`, EXECUTE held by PUBLIC/anon/authenticated/
   service_role, the sibling's body md5 unchanged at `0129f056…`, 0 probe rows left, and tracks/lessons/
   questionnaire counts 7 / 13 / 0 — unchanged.
+  **BOOKKEEPING NOTE:** the DRAFT commit `0593433` already carried this entry reading "APPLIED ON
+  FINANCIAL" and dated it 2026-12-13, before the apply had run and on the wrong day. The apply then
+  happened as described; the date is corrected to 2026-12-15 here. Nothing about the apply itself
+  changed — only this file was briefly ahead of it.
   **STILL PENDING: onward, then Moosii, each on Mark's own word.**
 
 - **152 — screening questionnaires, 0–12 weeks: the seed** — **APPLIED ON ALL THREE, 2026-12-14** (financial,

@@ -5222,7 +5222,7 @@ scores between bands cannot occur. On a red-flag question Sometimes has floor `m
 
 ---
 
-## 18. Track order: one renumber for the whole track — APPLIED ON FINANCIAL, 2026-12-13 (migration 153; all three domains)
+## 18. Track order: one renumber for the whole track — APPLIED ON FINANCIAL, 2026-12-15 (migration 153; all three domains)
 
 **Migration 153 is APPLIED ON FINANCIAL; onward and Moosii each need their own go,** and until theirs
 `renumber_track_items` is `42883 function does not exist` there. It is ADDITIVE — one new function, no
@@ -5305,4 +5305,4 @@ defer_topic`. What does fire is `set_updated_at_trigger` on both tables, and
 **Reordering does not rebuild anyone's plan.** Nothing in the database marks an MLP stale on a priority
 change, and this function does not enqueue a rebuild — the plan picks the new order up at its next
 rebuild. (The rpc named `mark_mlp_stale` in migration 094's comment does **not** exist in any of the
-three databases, checked 2026-12-13.)
+three databases, checked 2026-12-15.)
