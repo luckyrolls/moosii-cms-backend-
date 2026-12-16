@@ -5222,11 +5222,12 @@ scores between bands cannot occur. On a red-flag question Sometimes has floor `m
 
 ---
 
-## 18. Track order: one renumber for the whole track — APPLIED ON FINANCIAL, 2026-12-15 (migration 153; all three domains)
+## 18. Track order: one renumber for the whole track — APPLIED (migration 153; all three domains)
 
-**Migration 153 is APPLIED ON FINANCIAL; onward and Moosii each need their own go,** and until theirs
-`renumber_track_items` is `42883 function does not exist` there. It is ADDITIVE — one new function, no
-row changed on any project — and `renumber_track_priorities` is **left in place, unchanged**.
+**Migration 153 is APPLIED ON ALL THREE** (financial and onward 2026-12-15, Moosii 2026-12-16), with the
+identical function on each — body md5 `41fd035b5361b5411d47177ab24f2292` everywhere. It is ADDITIVE —
+one new function, **no row changed on any project**, proven on Moosii by an identical before/after digest
+of every live `priority` — and `renumber_track_priorities` is **left in place, unchanged**.
 
 ### The ordering rule it serves, in plain words
 

@@ -28,8 +28,8 @@ Moosii together on Mark's second go), so the three projects are level again at *
 **151 and 152 are APPLIED ON ALL THREE** (2026-12-14, screening questionnaires; financial on Mark's go, then
 onward and Moosii on his second). 152 wrote the 20 drafts on Moosii only, and nothing on financial or onward.
 150 is still a draft, so the high-water skips it: 151 and 152 do not depend on it.
-(Current APPLIED high-water, per project from 069: **financial 153 · onward 152 · Moosii 152** (main), **150
-not applied** on any, the only gap below the high-water; 153 is applied on financial only so far;
+(Current APPLIED high-water, per project from 069: **financial 153 · onward 153 · Moosii 153** (main), **150
+not applied** on any, the only gap below the high-water;
 otherwise no gaps — Moosii has 138, 139 and 140 applied, though out of order (139, 140, then
 138). All three are independent one-off data fixes on different tracks — 138 deleted the legacy
 Speech track, 139 unarchived the legacy Sleep track, 140 de-duplicated Fine Motor — so the order
@@ -2715,7 +2715,7 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   and both track-intro DB suites pass.
 
 - **153 — `renumber_track_items`: re-space a WHOLE track, lessons and questionnaires together** —
-  **APPLIED ON FINANCIAL, 2026-12-15** (onward and Moosii pending, each on its own go). SHARED, identical on
+  **APPLIED ON ALL THREE** (financial and onward 2026-12-15, Moosii 2026-12-16; three goes, in that order). SHARED, identical on
   all three, **ADDITIVE and ZERO ROWS CHANGED on every project**: it adds one function and alters nothing
   that exists. `renumber_track_priorities` is LEFT IN PLACE, UNCHANGED (md5 `0129f056…` before and after).
   *** REVIEW REQUIRED ***: a new SECURITY DEFINER function with function grants.
@@ -2755,7 +2755,37 @@ Onward track (`migrations/onward/`, *** ONWARD ONLY ***, psql with `-v` paramete
   FINANCIAL" and dated it 2026-12-13, before the apply had run and on the wrong day. The apply then
   happened as described; the date is corrected to 2026-12-15 here. Nothing about the apply itself
   changed — only this file was briefly ahead of it.
-  **STILL PENDING: onward, then Moosii, each on Mark's own word.**
+  **APPLY RECORD — ONWARD, 2026-12-15** (same committed file, tree re-confirmed identical to HEAD;
+  `psql exit 0`, `COMMIT`). Identity: `postgres`, system_identifier **7709921036448056681**, PG **17.12**,
+  `app_settings.domain = onward`. PRE-CHECK found the function absent and **1 admin** for the probe; all
+  three VERIFY notices ok, wording identical to financial's.
+  **APPLY RECORD — MOOSII, 2026-12-16** (`psql exit 0`, `COMMIT`). Identity: `postgres`,
+  system_identifier **7481590244898220655**, PG **15.8**, `app_settings.domain = moosii`; **6 admins**,
+  and the only project where the probe ran beside real content (74 tracks, 313 lessons, 27
+  questionnaires). The function ran for real on PG 15 here — `jsonb_array_elements … WITH ORDINALITY`,
+  `GET DIAGNOSTICS`, `IS DISTINCT FROM` and `aclexplode` all behave as on 17.
+  **LIVE PRIORITIES PROVEN UNTOUCHED ON MOOSII:** a digest of every `lessons` and `questionnaire`
+  `(id, priority)` pair taken read-only BEFORE the apply and again after is the same both times —
+  `9dc0de4ea9a490fe547564749bc4c51e`.
+  **READ-ONLY POST-CHECK, identical on both:** `renumber_track_items` SECURITY DEFINER,
+  `{search_path=public}`, `RETURNS integer`, args `(p_track_id uuid, p_items jsonb)`, body md5
+  **`41fd035b5361b5411d47177ab24f2292`** — the same on all three; ACL
+  `{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}`;
+  0 probe rows left; row counts unchanged (onward 31/31/0, Moosii 74/313/27).
+  **Two cross-project facts the post-check turned up, neither a problem:**
+  (a) `renumber_track_priorities` has **two different bodies** in the fleet — `ee93bfb6…` on onward AND
+  Moosii, `0129f056…` on financial. 153 does not touch it, and its guard and grants are the same
+  everywhere, so nothing here depends on which body a project holds; worth a look on its own, since the
+  CMS calls it today. (b) On onward the sibling's `proacl` ARRAY ORDER differs
+  (`{postgres=X/postgres,=X/postgres,…}`, because onward/000a rebuilt it by REVOKE-then-GRANT), so a
+  naive string comparison of the two ACLs returns false there. The grant SETS are identical — same five
+  grantees, same EXECUTE, same grantor — which is why VERIFY compares privileges role by role rather
+  than comparing the strings.
+  **TYPES REGENERATED after the Moosii apply:** `+1 line, 0 deletions` —
+  `renumber_track_items: { Args: { p_items: Json; p_track_id: string }; Returns: number }` in
+  `Functions`, and nothing else in the 7.9k. No `(supabase as any)` bridge needed or removed: nothing in
+  `src/` calls it, and nothing should — the CMS calls it directly on Supabase. `tsc --noEmit` clean;
+  `npm test` 954 tests / 833 pass / 121 skipped / 0 fail.
 
 - **152 — screening questionnaires, 0–12 weeks: the seed** — **APPLIED ON ALL THREE, 2026-12-14** (financial,
   then onward, then Moosii, each after Mark's go; from `d08645d`). Financial and onward: the NOTICE, zero rows.

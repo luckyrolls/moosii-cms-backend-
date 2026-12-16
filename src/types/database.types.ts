@@ -8257,6 +8257,7 @@ export type Database = {
       reader_lesson_visible: { Args: { p_lesson_id: string }; Returns: boolean };
       rebuild_user_mlp: { Args: { p_items: Json; p_user_id: string }; Returns: number };
       recompute_seg_status: { Args: { p_seg_id: string }; Returns: string };
+      renumber_track_items: { Args: { p_items: Json; p_track_id: string }; Returns: number };
       renumber_track_priorities: {
         Args: { p_ordered_ids: string[]; p_track_id: string };
         Returns: undefined;
